@@ -1,0 +1,716 @@
+import json
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from accounts.models import User
+from tutor.models import (
+    DrillAttempt,
+    Lesson,
+    LessonParticipant,
+    Room,
+    Vocabulary,
+)
+from tutor.services import checks as check_service
+from tutor.services import lessons as lesson_service
+from tutor.services.ai import mock as ai_mock
+from tutor.services.lessons import word_count_for_level
+from tutor.services.ai.client import AIError
+
+PASSWORD = "Str0ngPass!123"
+GENERATE_URL = "/api/v1/lessons/generate/"
+CURRENT_URL = "/api/v1/lessons/current/"
+
+
+def detail_url(lesson_id):
+    return f"/api/v1/lessons/{lesson_id}/"
+
+
+def answer_url(lesson_id, drill_id):
+    return f"/api/v1/lessons/{lesson_id}/drills/{drill_id}/answer/"
+
+
+def make_user(
+    username="alina",
+    target_lang="ka",
+    *,
+    calibrated=True,
+    room=None,
+    level="A0.2",
+):
+    native = "uk" if target_lang == "ka" else "ka"
+    room = room or Room.objects.create(lang_a=target_lang, lang_b=native)
+    return User.objects.create_user(
+        username=username,
+        password=PASSWORD,
+        display_name=username.title(),
+        room=room,
+        target_lang=target_lang,
+        native_lang=native,
+        explanation_lang=native,
+        cefr_level=level,
+        is_calibrated=calibrated,
+        survey_completed_at=timezone.now(),
+    )
+
+
+def make_paired_user(username="alina", target_lang="ka"):
+    user = make_user(username, target_lang)
+    make_user(f"{username}_partner", user.native_lang, room=user.room)
+    return user
+
+
+def make_pair():
+    room = Room.objects.create(lang_a="ka", lang_b="uk")
+    alina = make_user("alina", "ka", room=room, level="A0.2")
+    giorgi = make_user("giorgi", "uk", room=room, level="A1.1")
+    return room, alina, giorgi
+
+
+class LessonAPITestCase(APITestCase):
+    def generate(self, *, solo=False):
+        def run(lesson_id, member_ids):
+            try:
+                lesson_service._build(lesson_id, member_ids)
+            except lesson_service.LessonContentError:
+                lesson_service._fail_generation(lesson_id, "content_invalid")
+            except AIError:
+                lesson_service._fail_generation(lesson_id, "ai_failed")
+
+        with patch.object(lesson_service, "_enqueue_generation", side_effect=run):
+            with self.captureOnCommitCallbacks(execute=True):
+                return self.client.post(GENERATE_URL, {"solo": solo}, format="json")
+
+
+class LessonGenerationTests(LessonAPITestCase):
+    def test_requires_auth(self):
+        assert self.generate().status_code == 401
+
+    def test_requires_calibration(self):
+        user = make_user(calibrated=False)
+        self.client.force_authenticate(user)
+
+        response = self.generate()
+
+        assert response.status_code == 400
+        assert "калібрування" in response.data["detail"].lower()
+
+    def test_partner_not_calibrated_blocks_pair(self):
+        room, alina, giorgi = make_pair()
+        giorgi.is_calibrated = False
+        giorgi.save(update_fields=["is_calibrated"])
+        self.client.force_authenticate(alina)
+
+        response = self.generate()
+
+        assert response.status_code == 409
+        assert response.data["code"] == "partner_not_calibrated"
+        assert Lesson.objects.filter(room=room).count() == 0
+
+    def test_single_learner_cannot_start_lesson(self):
+        user = make_user()
+        self.client.force_authenticate(user)
+
+        response = self.generate()
+
+        assert response.status_code == 409
+        assert response.data["code"] == "partner_required"
+        assert not Lesson.objects.exists()
+
+    def test_paired_generation_creates_ready_lesson(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+
+        response = self.generate()
+
+        assert response.status_code == 201, response.data
+        lesson = Lesson.objects.get(room=user.room)
+        assert lesson.status == Lesson.Status.READY
+        assert lesson.ready_at is not None
+        assert response.data["is_solo"] is False
+        assert response.data["status"] == "generating"
+        assert "drills" not in response.data
+        response = self.client.get(CURRENT_URL).data["lesson"]
+        assert response["partner"] is not None
+        assert len(response["drills"]) == 3
+        assert response["estimated_minutes"] == 8
+        assert 7 <= response["estimated_minutes"] <= 10
+
+        participant = LessonParticipant.objects.get(lesson=lesson, user=user)
+        assert participant.level_before == "A0.2"
+        assert participant.lesson_json["topic_target"]
+        assert len(participant.lesson_json["drills"]) == 3
+
+        words = Vocabulary.objects.filter(user=user)
+        assert words.count() == word_count_for_level(user.cefr_level)
+        assert set(words.values_list("status", flat=True)) == {"learning"}
+        assert set(words.values_list("source", flat=True)) == {"lesson"}
+
+    def test_generate_is_idempotent_and_does_not_call_ai_again(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+
+        with patch(
+            "tutor.services.ai.mock.generate_user_lesson",
+            wraps=ai_mock.generate_user_lesson,
+        ) as generate:
+            first = self.generate()
+            second = self.generate()
+
+        assert first.status_code == 201
+        assert second.status_code == 200
+        assert first.data["id"] == second.data["id"]
+        assert Lesson.objects.filter(room=user.room).count() == 1
+        assert generate.call_count == 2
+
+    def test_pair_generates_two_personal_lessons(self):
+        room, alina, giorgi = make_pair()
+        self.client.force_authenticate(alina)
+
+        response = self.generate()
+
+        assert response.status_code == 201, response.data
+        lesson = Lesson.objects.get(room=room)
+        assert lesson.participants.count() == 2
+        parts = {part.user_id: part for part in lesson.participants.all()}
+        assert parts[alina.pk].lesson_json["topic_target"]
+        assert parts[giorgi.pk].lesson_json["topic_target"]
+        assert (
+            parts[alina.pk].lesson_json["topic_target"]
+            != parts[giorgi.pk].lesson_json["topic_target"]
+        )
+        assert self.client.get(CURRENT_URL).data["lesson"]["partner"]["id"] == str(giorgi.pk)
+        assert response.data["is_solo"] is False
+        assert Vocabulary.objects.filter(user=alina).count() == 4
+        assert Vocabulary.objects.filter(user=giorgi).count() == 4
+
+    def test_client_payload_never_leaks_accepted_answers(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+
+        generated = self.generate()
+        current = self.client.get(CURRENT_URL)
+        detail = self.client.get(detail_url(generated.data["id"]))
+
+        for response in (generated, current, detail):
+            assert response.status_code in (200, 201)
+            body = json.dumps(response.data, ensure_ascii=False)
+            assert "accepted_answers" not in body
+            assert "accepted_transliterations" not in body
+
+        # Вправи віддають лише id/type/prompt/hint.
+        lesson = current.data["lesson"]
+        for drill in lesson["drills"]:
+            assert set(drill) == {"id", "type", "prompt", "hint", "transliteration"}
+        assert lesson["live_mission"] == {"available": False}
+
+    def test_known_word_is_not_downgraded(self):
+        user = make_paired_user("alina", "uk")
+        Vocabulary.objects.create(
+            user=user,
+            word_target="кава",
+            word_native="ყავა",
+            status=Vocabulary.Status.KNOWN,
+        )
+        self.client.force_authenticate(user)
+
+        response = self.generate()
+
+        assert response.status_code == 201, response.data
+        existing = Vocabulary.objects.get(user=user, word_key="кава")
+        assert existing.status == Vocabulary.Status.KNOWN
+
+    def test_theme_failure_marks_lesson_failed(self):
+        _, user, _ = make_pair()
+        self.client.force_authenticate(user)
+
+        with patch(
+            "tutor.services.ai.mock.generate_theme", side_effect=AIError("down")
+        ):
+            response = self.generate()
+
+        assert response.status_code == 201
+        payload = self.client.get(CURRENT_URL).data["lesson"]
+        assert payload["status"] == "failed"
+        assert payload["error_code"] == "ai_failed"
+        lesson = Lesson.objects.get(room=user.room)
+        assert lesson.status == Lesson.Status.FAILED
+        assert lesson.error_code == "ai_failed"
+
+    def test_invalid_content_retries_once_then_fails(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+
+        def generate_content(*, learner, **kwargs):
+            content = ai_mock.generate_user_lesson(
+                target_lang=learner["target_lang"], cefr_level=learner["cefr_level"],
+            )
+            if learner["id"] == str(user.pk):
+                content["drills"].pop()
+            return content, "mock"
+
+        with patch(
+            "tutor.services.ai.lessons.generate_user_lesson",
+            side_effect=generate_content,
+        ) as generate:
+            response = self.generate()
+
+        assert response.status_code == 201, response.data
+        my_calls = [call.kwargs for call in generate.call_args_list if call.kwargs["learner"]["id"] == str(user.pk)]
+        assert len(my_calls) == 2
+        assert "3 вправи" in my_calls[1]["correction"]
+        lesson = Lesson.objects.get(room=user.room)
+        assert lesson.status == Lesson.Status.FAILED
+        assert lesson.error_code == "content_invalid"
+
+    def test_wrong_level_and_minutes_retry_with_errors(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+        def generate_content(*, learner, correction, **kwargs):
+            content = ai_mock.generate_user_lesson(
+                target_lang=learner["target_lang"], cefr_level=learner["cefr_level"],
+            )
+            if learner["id"] == str(user.pk) and not correction:
+                content.update(cefr_level="B1.0", estimated_minutes=99)
+            return content, "mock"
+
+        with patch(
+            "tutor.services.ai.lessons.generate_user_lesson", side_effect=generate_content,
+        ) as generate:
+            response = self.generate()
+
+        assert response.status_code == 201, response.data
+        my_calls = [call.kwargs for call in generate.call_args_list if call.kwargs["learner"]["id"] == str(user.pk)]
+        assert len(my_calls) == 2
+        assert "cefr_level" in my_calls[1]["correction"]
+        assert "estimated_minutes" in my_calls[1]["correction"]
+        assert self.client.get(CURRENT_URL).data["lesson"]["estimated_minutes"] == 8
+
+    def test_legacy_solo_is_hidden_and_does_not_block_a_pair(self):
+        room, me, _ = make_pair()
+        solo = Lesson.objects.create(room=room, solo_user=me, status=Lesson.Status.READY)
+        LessonParticipant.objects.create(lesson=solo, user=me)
+        Lesson.objects.filter(pk=solo.pk).update(created_at=timezone.now() - timedelta(days=8))
+        self.client.force_authenticate(me)
+
+        assert self.generate(solo=True).status_code == 400
+        assert self.client.get(CURRENT_URL).data["lesson"] is None
+        assert self.client.get(detail_url(solo.id)).status_code == 404
+        pair = self.generate()
+        assert pair.status_code == 201
+        assert pair.data["id"] != str(solo.id)
+        assert LessonParticipant.objects.filter(lesson=solo, user=me).exists()
+        solo.refresh_from_db()
+        assert solo.status == Lesson.Status.READY
+
+    def test_both_participants_receive_the_same_dialogue_steps(self):
+        _, user, _ = make_pair()
+        self.client.force_authenticate(user)
+        with patch(
+            "tutor.services.ai.lessons.generate_user_lesson",
+            wraps=lesson_service.ai_lessons.generate_user_lesson,
+        ) as generate:
+            response = self.generate()
+
+        assert response.status_code == 201
+        lesson = Lesson.objects.get(pk=response.data["id"], status=Lesson.Status.READY)
+        shared_steps = lesson.shared_json["dialogue_steps"]
+        assert len(shared_steps) == 3
+        assert [call.kwargs["dialogue_steps"] for call in generate.call_args_list] == [shared_steps, shared_steps]
+        for part in lesson.participants.all():
+            words = part.lesson_json["vocabulary"]
+            assert words[1]["example_target"].endswith("?")
+
+    def test_generation_rejects_grammar_rules_in_the_target_language(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+
+        def generate_content(*, learner, correction, **kwargs):
+            content = ai_mock.generate_user_lesson(
+                target_lang=learner["target_lang"], cefr_level=learner["cefr_level"],
+            )
+            if learner["id"] == str(user.pk) and not correction:
+                content["grammar"]["ideas"] = ["გამოიყენე ეს ფორმა."]
+            return content, "mock"
+
+        with patch("tutor.services.ai.lessons.generate_user_lesson", side_effect=generate_content) as generate:
+            response = self.generate()
+
+        assert response.status_code == 201
+        corrections = [
+            call.kwargs["correction"] for call in generate.call_args_list
+            if call.kwargs["learner"]["id"] == str(user.pk)
+        ]
+        assert len(corrections) == 2 and "рідною мовою учня (uk)" in corrections[1]
+        lesson = self.client.get(detail_url(response.data["id"])).data["lesson"]
+        assert lesson["status"] == Lesson.Status.READY
+        assert all(lesson_service._uses_teaching_script(rule, "uk") for rule in lesson["grammar"]["ideas"])
+
+    def test_generation_returns_before_worker_runs(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+        with patch.object(lesson_service, "_enqueue_generation") as enqueue:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(GENERATE_URL)
+            assert response.status_code == 201
+            assert response.data["status"] == "generating"
+            enqueue.assert_called_once()
+            assert self.client.get(CURRENT_URL).data["lesson"]["status"] == "generating"
+        assert not LessonParticipant.objects.exists()
+        assert not Vocabulary.objects.exists()
+
+
+class LessonAccessTests(LessonAPITestCase):
+    def test_current_is_empty_without_lesson(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+
+        response = self.client.get(CURRENT_URL)
+
+        assert response.status_code == 200
+        assert response.data["lesson"] is None
+
+    def test_current_returns_own_lesson(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+        self.generate()
+
+        response = self.client.get(CURRENT_URL)
+
+        assert response.status_code == 200
+        assert response.data["lesson"]["status"] == "ready"
+        assert response.data["lesson"]["progress"]["total"] == 3
+
+    def test_other_room_cannot_read_lesson(self):
+        user = make_paired_user("alina")
+        stranger = make_user("giorgi", "uk")
+        self.client.force_authenticate(user)
+        lesson_id = self.generate().data["id"]
+
+        self.client.force_authenticate(stranger)
+
+        assert self.client.get(detail_url(lesson_id)).status_code == 404
+        assert (
+            self.client.post(
+                answer_url(lesson_id, "d1"), {"answer": "щось"}, format="json"
+            ).status_code
+            == 404
+        )
+
+    def test_answer_on_generating_lesson_is_rejected(self):
+        user = make_paired_user()
+        lesson = Lesson.objects.create(room=user.room, topic="", status=Lesson.Status.GENERATING)
+        LessonParticipant.objects.create(lesson=lesson, user=user, level_before="A0.2")
+        self.client.force_authenticate(user)
+
+        response = self.client.post(
+            answer_url(lesson.id, "d1"), {"answer": "щось"}, format="json"
+        )
+
+        assert response.status_code == 409
+        assert response.data["code"] == "lesson_not_ready"
+
+    def test_unknown_drill_is_not_found(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+        lesson_id = self.generate().data["id"]
+
+        response = self.client.post(
+            answer_url(lesson_id, "d99"), {"answer": "щось"}, format="json"
+        )
+
+        assert response.status_code == 404
+        assert response.data["code"] == "drill_not_found"
+
+    def test_stale_generating_lesson_is_failed_on_current(self):
+        user = make_paired_user()
+        lesson = Lesson.objects.create(room=user.room, topic="", status=Lesson.Status.GENERATING)
+        LessonParticipant.objects.create(lesson=lesson, user=user, level_before="A0.2")
+        Lesson.objects.filter(pk=lesson.pk).update(
+            created_at=timezone.now() - lesson_service.GENERATING_TIMEOUT - timedelta(seconds=1)
+        )
+        self.client.force_authenticate(user)
+
+        response = self.client.get(CURRENT_URL)
+
+        assert response.data["lesson"]["status"] == "failed"
+        lesson.refresh_from_db()
+        assert lesson.status == Lesson.Status.FAILED
+        assert lesson.error_code == "generation_timeout"
+
+    def test_old_unstarted_lesson_is_abandoned(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+        lesson_id = self.generate().data["id"]
+        Lesson.objects.filter(pk=lesson_id).update(
+            created_at=timezone.now() - timedelta(days=8)
+        )
+
+        response = self.client.get(CURRENT_URL)
+
+        assert response.data["lesson"] is None
+        assert Lesson.objects.get(pk=lesson_id).status == Lesson.Status.ABANDONED
+
+    def test_started_lesson_is_not_abandoned(self):
+        user = make_paired_user()
+        self.client.force_authenticate(user)
+        lesson_id = self.generate().data["id"]
+        self.client.post(answer_url(lesson_id, "d1"), {"answer": "я хочу каву"}, format="json")
+        Lesson.objects.filter(pk=lesson_id).update(
+            created_at=timezone.now() - timedelta(days=8)
+        )
+
+        response = self.client.get(CURRENT_URL)
+
+        assert response.data["lesson"]["id"] == lesson_id
+        assert Lesson.objects.get(pk=lesson_id).status == Lesson.Status.ACTIVE
+
+
+class DrillAnswerTests(LessonAPITestCase):
+    def setUp(self):
+        self.user = make_paired_user("alina", "uk")
+        self.client.force_authenticate(self.user)
+        self.lesson_id = self.generate().data["id"]
+
+    def answer(self, drill_id, text, practice_round=1):
+        return self.client.post(
+            answer_url(self.lesson_id, drill_id),
+            {"answer": text, "practice_round": practice_round},
+            format="json",
+        )
+
+    def test_local_correct_answer_does_not_call_ai(self):
+        with patch(
+            "tutor.services.ai.checks.evaluate_drill",
+            side_effect=AssertionError("AI не має викликатися"),
+        ):
+            response = self.answer("d1", "Я хочу каву!")
+
+        assert response.status_code == 200, response.data
+        assert response.data["is_correct"] is True
+        assert response.data["checked_by"] == "local"
+        assert response.data["feedback"] == "სწორია!"
+        assert response.data["progress"] == {"answered": 1, "correct": 1, "total": 3, "first_correct": 1, "first_points": 1}
+
+        attempt = DrillAttempt.objects.get(participant__user=self.user)
+        assert attempt.checked_by == DrillAttempt.CheckedBy.LOCAL
+        assert attempt.is_correct is True
+
+        lesson = Lesson.objects.get(pk=self.lesson_id)
+        assert lesson.status == Lesson.Status.ACTIVE
+
+    def test_transliteration_is_correct_for_half_points_in_both_directions(self):
+        with patch(
+            "tutor.services.ai.checks.evaluate_drill",
+            side_effect=AssertionError("Recognized Latin spelling should match locally"),
+        ):
+            first = self.answer("d1", "Ya khochu kavu!")
+            second = self.answer("d2", "меню")
+            third = self.answer("d3", "ts'qali")
+        assert first.data["is_correct"] and first.data["points"] == 0.5
+        assert second.data["is_correct"] and second.data["points"] == 1
+        assert third.data["is_correct"] and third.data["points"] == 0.5
+        assert third.data["progress"]["first_correct"] == 3
+        assert third.data["progress"]["first_points"] == 2
+        reloaded = self.client.get(detail_url(self.lesson_id)).data["lesson"]
+        assert reloaded["progress"]["first_points"] == 2
+        assert reloaded["attempts"]["d3"]["points"] == 0.5
+
+    @override_settings(AI_ENABLED=True, AI_MOCK=False)
+    def test_gemini_decides_approximate_transliteration_and_points(self):
+        correct = {"is_correct": True, "feedback": "სწორია!", "corrected_version": ""}
+        wrong = {"is_correct": False, "feedback": "აზრი შეიცვალა.", "corrected_version": "я хочу каву"}
+        with patch(
+            "tutor.services.ai.client.generate_json",
+            side_effect=[(correct, "test"), (correct, "test"), (wrong, "test")],
+        ) as evaluate:
+            first = self.answer("d1", "ya khochu kvau")
+            second = self.answer("d3", "tsqalli")
+            wrong_answer = self.answer("d1", "ya ne khochu kavu")
+
+        assert evaluate.call_count == 3
+        assert "Очікувана мова відповіді: українська" in evaluate.call_args_list[0].args[0]
+        assert "Очікувана мова відповіді: грузинська" in evaluate.call_args_list[1].args[0]
+        for response in (first, second):
+            assert response.status_code == 200
+            assert response.data["checked_by"] == "ai"
+            assert response.data["is_correct"] and response.data["points"] == 0.5
+        assert second.data["progress"]["first_points"] == 1
+        assert wrong_answer.data["checked_by"] == "ai"
+        assert not wrong_answer.data["is_correct"] and wrong_answer.data["points"] == 0
+
+    def test_replaying_preserves_first_round_and_scores_new_round(self):
+        endpoint = f"/api/v1/lessons/{self.lesson_id}/replay/"
+        self.answer("d1", "Ya khochu kavu")
+        assert self.client.post(endpoint).status_code == 409
+        self.answer("d2", "меню")
+        self.answer("d3", "წყალი")
+        first_completed_at = LessonParticipant.objects.get(lesson_id=self.lesson_id, user=self.user).training_completed_at
+
+        for _ in range(2):
+            restarted = self.client.post(endpoint, {"practice_round": 1}, format="json")
+            assert restarted.status_code == 200
+            lesson = restarted.data["lesson"]
+            assert lesson["practice_round"] == 2
+            assert lesson["attempts"] == {}
+            assert lesson["progress"]["first_points"] == 0
+            assert not lesson["training_completed"]
+
+        assert self.answer("d1", "я хочу каву").data["code"] == "practice_round_changed"
+        second_round = self.answer("d1", "я хочу каву", practice_round=2)
+        assert second_round.data["points"] == 1
+        assert second_round.data["progress"]["answered"] == 1
+        assert not second_round.data["training_completed"]
+        participant = LessonParticipant.objects.get(lesson_id=self.lesson_id, user=self.user)
+        assert participant.attempts.filter(practice_round=1).count() == 3
+        assert participant.attempts.filter(practice_round=2).count() == 1
+        assert participant.training_completed_at == first_completed_at
+        assert LessonParticipant.objects.get(lesson_id=self.lesson_id, user=self.user.partner).practice_round == 1
+
+    def test_wrong_answer_uses_ai_fallback(self):
+        response = self.answer("d1", "щось зовсім інше")
+
+        assert response.status_code == 200, response.data
+        assert response.data["is_correct"] is False
+        assert response.data["checked_by"] == "ai"
+        assert response.data["corrected_version"]
+        assert response.data["progress"]["correct"] == 0
+
+        attempt = DrillAttempt.objects.get(participant__user=self.user)
+        assert attempt.checked_by == DrillAttempt.CheckedBy.AI
+
+    def test_training_completes_after_three_correct_drills(self):
+        assert self.answer("d1", "я хочу каву").data["training_completed"] is False
+        assert self.answer("d2", "меню").data["training_completed"] is False
+        last = self.answer("d3", "წყალი")
+
+        assert last.data["training_completed"] is True
+        assert last.data["progress"] == {"answered": 3, "correct": 3, "total": 3, "first_correct": 3, "first_points": 3}
+
+        participant = LessonParticipant.objects.get(
+            lesson_id=self.lesson_id, user=self.user
+        )
+        assert participant.training_completed_at is not None
+        # Етап 3 не завершує урок: місія й підтвердження — Етап 4.
+        assert participant.is_completed is False
+        assert Lesson.objects.get(pk=self.lesson_id).status == Lesson.Status.ACTIVE
+
+    def test_summary_counts_first_attempts_and_allows_mistakes(self):
+        self.answer("d1", "інша відповідь")
+        self.answer("d1", "я хочу каву")
+        wrong = self.answer("d2", "неправильно")
+        last = self.answer("d3", "წყალი")
+
+        assert last.data["training_completed"] is True
+        assert last.data["progress"]["first_correct"] == 1
+        assert last.data["progress"]["correct"] == 2
+        lesson = self.client.get(CURRENT_URL).data["lesson"]
+        assert lesson["attempts"]["d2"]["corrected_version"] == wrong.data["corrected_version"]
+        assert lesson["status"] == "active"
+
+    def test_attempts_help_resume_after_reload(self):
+        self.answer("d1", "я хочу каву")
+
+        response = self.client.get(CURRENT_URL)
+
+        lesson = response.data["lesson"]
+        assert lesson["progress"]["answered"] == 1
+        assert lesson["attempts"]["d1"]["is_correct"] is True
+        assert "accepted_answers" not in json.dumps(lesson, ensure_ascii=False)
+
+    def test_native_language_is_used_even_with_english_preference(self):
+        self.user.explanation_lang = "en"
+        self.user.save(update_fields=["explanation_lang"])
+        lesson = self.client.get(detail_url(self.lesson_id)).data["lesson"]
+        assert "როგორ" in lesson["grammar"]["title"]
+        assert "დააკვირდი" in lesson["drills"][0]["hint"]
+        assert "დაბოლოება" in lesson["grammar"]["examples"][0]["note"]
+        answer = self.answer("d1", "я хочу каву").data
+        assert answer["feedback"] == "სწორია!"
+        assert "დაბოლოებას" in answer["explanation"]
+
+    def test_explanations_are_generated_with_the_lesson(self):
+        lesson = self.client.get(detail_url(self.lesson_id)).data["lesson"]
+        assert "teaching_update_available" not in lesson
+        assert all(example["note"] for example in lesson["grammar"]["examples"])
+        assert self.client.post(f"/api/v1/lessons/{self.lesson_id}/teaching/").status_code == 404
+
+    def test_answer_validation(self):
+        assert self.answer("d1", "   ").status_code == 400
+        assert self.answer("d1", "x" * 501).status_code == 400
+
+    def test_ai_check_failure_returns_502_and_keeps_no_attempt(self):
+        with patch(
+            "tutor.services.ai.checks.evaluate_drill", side_effect=AIError("down")
+        ):
+            response = self.answer("d1", "щось зовсім інше")
+
+        assert response.status_code == 502
+        assert response.data["code"] == "ai_failed"
+        assert DrillAttempt.objects.filter(participant__user=self.user).count() == 0
+
+    def test_ai_fallback_throttle(self):
+        with patch("tutor.services.checks._allow_ai", return_value=False):
+            response = self.answer("d1", "щось зовсім інше")
+
+        assert response.status_code == 429
+        assert response.data["code"] == "check_throttled"
+        assert DrillAttempt.objects.filter(participant__user=self.user).count() == 0
+
+    def test_same_wrong_answer_is_cached(self):
+        with patch(
+            "tutor.services.ai.checks.evaluate_drill",
+            return_value=({"is_correct": False, "feedback": "Спробуй ще", "corrected_version": "я хочу каву"}, "mock"),
+        ) as evaluate:
+            first = self.answer("d1", "щось зовсім інше")
+            second = self.answer("d1", "Щось зовсім інше!")
+        assert evaluate.call_count == 1
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert first.data["is_correct"] == second.data["is_correct"]
+
+
+class AnswerNormalizationTests(APITestCase):
+    def test_normalize(self):
+        assert check_service.normalize_answer("  Привіт!!! ") == "привіт"
+        assert check_service.normalize_answer("Я хочу каву…") == "я хочу каву"
+        assert check_service.normalize_answer("წყალი,") == "წყალი"
+        assert check_service.normalize_answer("п’ять") == "п'ять"
+        assert check_service.normalize_answer("п' ять") == "п'ять"
+
+    def test_levenshtein_and_local_match(self):
+        drill = {"accepted_answers": ["я хочу каву", "хочу каву"]}
+
+        assert check_service.local_match(drill, "Я хочу каву!", "uk") is not None
+        assert check_service.local_match(drill, "я хочу каву", "uk") is not None
+        assert check_service.local_match(drill, "я хачу каву", "uk") is not None
+        assert check_service.local_match(drill, "меню", "uk") is None
+        assert check_service.levenshtein("кава", "кава") == 0
+        assert check_service.levenshtein("кава", "кова") == 1
+
+    def test_legacy_drills_offer_local_transliteration_without_ai(self):
+        assert check_service.local_match({"accepted_answers": ["я хочу каву"]}, "ya khochu kavu", "uk")
+        assert check_service.local_match({"accepted_answers": ["მე მინდა ყავა"]}, "me minda kava", "ka")
+        assert not check_service.local_match({"accepted_answers": ["წყალი"]}, "water", "ka")
+
+    def test_only_normalized_exact_transliteration_is_accepted_locally(self):
+        drill = {"accepted_answers": ["მე მინდა ყავა"]}
+        assert not check_service.local_match(drill, "me mindda qvaa", "ka")
+        assert not check_service.local_match(drill, "me-mindaqava", "ka")
+        assert check_service.local_match(drill, "me-minda qava", "ka")
+        assert check_service.local_match(drill, "me minda qáva", "ka")
+        assert not check_service.local_match(drill, "me ar minda qava", "ka")
+        assert not check_service.local_match(drill, "me ginda qava", "ka")
+        assert not check_service.local_match(drill, "me minda qovo", "ka")
+        assert not check_service.local_match({"accepted_answers": ["так"]}, "tay", "uk")
+
+    def test_word_count_by_level(self):
+        assert word_count_for_level("A0.0") == 4
+        assert word_count_for_level("A1.9") == 4
+        assert word_count_for_level("A2.0") == 5
+        assert word_count_for_level("B1.0") == 6
+        assert word_count_for_level("C1.9") == 6

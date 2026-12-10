@@ -1,8 +1,8 @@
 {
   "name": "Tandem Tutor",
   "short_name": "Tandem",
-  "description": "Вчимо мови одне одного: спільні уроки, місії та словник.",
-  "lang": "uk",
+  "description": "Learn each other’s languages with shared lessons.",
+  "lang": "en",
   "dir": "ltr",
   "start_url": "/",
   "scope": "/",

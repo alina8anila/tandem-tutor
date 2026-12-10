@@ -6,11 +6,41 @@
  * На 401 робимо рівно одну спробу оновити access і повторюємо запит.
  */
 
+import { uiCopy } from "./ui-copy.js";
+
 const API_BASE = "/api/v1";
 const REFRESH_KEY = "tandem.refresh";
 
 let accessToken = null;
 let refreshInFlight = null;
+let userId = null;
+let offlineSession = false;
+const PROFILE_KEY = "tandem.offline-profile";
+
+function readOffline(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+function saveOffline(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage may be unavailable in private browsing.
+  }
+}
+
+function rememberUser(user) {
+  offlineSession = false;
+  userId = user?.id ?? null;
+  saveOffline(PROFILE_KEY, user);
+  return user;
+}
+
 
 function getRefreshToken() {
   return localStorage.getItem(REFRESH_KEY);
@@ -36,7 +66,7 @@ async function readBody(response) {
 }
 
 /** Оновлює access за refresh. Повертає новий access або null. */
-function refreshAccess() {
+function refreshAccess({ propagateNetworkError = false } = {}) {
   const refresh = getRefreshToken();
   if (!refresh) return Promise.resolve(null);
 
@@ -48,7 +78,9 @@ function refreshAccess() {
     })
       .then(async (response) => {
         if (!response.ok) {
+          if (response.status >= 500) throw new Error("refresh service unavailable");
           setRefreshToken(null);
+          rememberUser(null);
           accessToken = null;
           return null;
         }
@@ -58,7 +90,10 @@ function refreshAccess() {
         if (data.refresh) setRefreshToken(data.refresh);
         return accessToken;
       })
-      .catch(() => null)
+      .catch((cause) => {
+        if (propagateNetworkError) throw networkError(cause);
+        return null;
+      })
       .finally(() => {
         refreshInFlight = null;
       });
@@ -71,7 +106,10 @@ function refreshAccess() {
  * @param {string} path шлях після /api/v1, напр. "/me/"
  */
 export async function request(path, { method = "GET", body, retry = true } = {}) {
-  const headers = { Accept: "application/json" };
+  const headers = {
+    Accept: "application/json",
+    "Accept-Language": document.documentElement.lang || "en",
+  };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
 
@@ -104,7 +142,7 @@ export async function request(path, { method = "GET", body, retry = true } = {})
 function applySession(payload) {
   accessToken = payload.access || null;
   setRefreshToken(payload.refresh || null);
-  return payload.user;
+  return rememberUser(payload.user);
 }
 
 export const auth = {
@@ -128,17 +166,21 @@ export const auth = {
 
   /** Відновлює сесію після перезавантаження. Повертає user або null. */
   async restore() {
-    const token = await refreshAccess();
-    if (!token) return null;
+    if (!getRefreshToken()) return null;
     try {
-      return await request("/me/");
-    } catch {
-      return null;
+      const token = await refreshAccess({ propagateNetworkError: true });
+      return token ? rememberUser(await request("/me/")) : null;
+    } catch (error) {
+      const user = error.status === 0 && readOffline(PROFILE_KEY);
+      if (!user) return null;
+      userId = user.id;
+      offlineSession = true;
+      return user;
     }
   },
 
   me() {
-    return request("/me/");
+    return request("/me/").then(rememberUser);
   },
 
   async logout() {
@@ -156,13 +198,15 @@ export const auth = {
     }
     accessToken = null;
     setRefreshToken(null);
+    if (userId != null) saveOffline(lessonCacheKey(), null);
+    rememberUser(null);
   },
 };
 
 /** Анкета онбордингу (один крок, без ШІ). */
 export const onboarding = {
   submitSurvey(fields) {
-    return request("/onboarding/survey/", { method: "POST", body: fields });
+    return request("/onboarding/survey/", { method: "POST", body: fields }).then(rememberUser);
   },
 };
 
@@ -177,11 +221,14 @@ export const calibration = {
   },
 
   /** answers — масив рядків; довжина залежить від кроку. */
-  answer(id, answers) {
-    return request(`/calibration/${id}/answer/`, {
+  async answer(id, answers) {
+    const owner = userId;
+    const result = await request(`/calibration/${id}/answer/`, {
       method: "POST",
       body: { answers },
     });
+    if (owner === userId && result.user?.id === owner) rememberUser(result.user);
+    return result;
   },
 
   restart(id) {
@@ -189,11 +236,92 @@ export const calibration = {
   },
 };
 
+/** Уроки та тренажер. */
+function lessonCacheKey() {
+  return `tandem.offline-lesson.${userId}`;
+}
+
+async function readLesson(path, { id } = {}) {
+  const owner = userId;
+  const key = lessonCacheKey();
+  function fromCache() {
+    const lesson = readOffline(key);
+    if (!lesson || lesson.is_solo || (id && lesson.id !== id)) {
+      throw networkError();
+    }
+    return { lesson, offline: true };
+  }
+
+  if (owner != null && (offlineSession || !navigator.onLine)) return fromCache();
+  try {
+    const data = await request(path);
+    if (owner != null && owner === userId && ["ready", "active"].includes(data.lesson?.status)) {
+      saveOffline(key, data.lesson);
+    }
+    return data;
+  } catch (error) {
+    if (error.status !== 0 || owner == null || owner !== userId) throw error;
+    return fromCache();
+  }
+}
+
+export const lessons = {
+  generate() {
+    return request("/lessons/generate/", { method: "POST" });
+  },
+
+  current() {
+    return readLesson("/lessons/current/");
+  },
+
+  get(id) {
+    return readLesson(`/lessons/${id}/`, { id });
+  },
+
+  async replay(id, practiceRound) {
+    const owner = userId;
+    const data = await request(`/lessons/${id}/replay/`, {
+      method: "POST",
+      body: { practice_round: practiceRound },
+    });
+    if (owner != null && owner === userId) saveOffline(lessonCacheKey(), data.lesson);
+    return data;
+  },
+
+  async answer(id, drillId, answer, practiceRound) {
+    const owner = userId;
+    const result = await request(`/lessons/${id}/drills/${drillId}/answer/`, {
+      method: "POST",
+      body: { answer, practice_round: practiceRound },
+    });
+    const key = lessonCacheKey();
+    const cached = readOffline(key);
+    if (owner != null && owner === userId && cached?.id === id && (cached.practice_round || 1) === practiceRound) {
+      saveOffline(key, {
+        ...cached,
+        progress: result.progress,
+        attempts: result.attempts,
+        training_completed: result.training_completed,
+      });
+    }
+    return result;
+  },
+};
+
 /** Витягує людське повідомлення з помилки DRF. */
 export function errorMessage(error) {
-  if (!error || error.status === 0) return "Немає зв'язку з сервером";
+  const language = document.documentElement.lang || "en";
+  const t = uiCopy(language).errors;
+  if (!error || error.status === 0) return t.network;
   const data = error.data;
-  if (!data) return "Не вдалося виконати запит";
+  if (data?.code && Object.hasOwn(t, data.code)) return t[data.code];
+  if (error.status === 429) return t.throttled;
+  if (language !== "en") {
+    if (error.status === 401) return t.session;
+    if (error.status === 404) return t.missing;
+    return t.request;
+  }
+  if (!data) return t.request;
   if (typeof data === "string") return data;
   if (data.detail) return data.detail;
   if (Array.isArray(data)) return data.join(" ");

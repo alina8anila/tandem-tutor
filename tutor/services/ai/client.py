@@ -19,6 +19,19 @@ class AIError(RuntimeError):
     """Контрольована помилка AI-шару (на клієнт віддаємо без деталей)."""
 
 
+class AIContentError(AIError):
+    """Gemini повернув JSON, що не відповідає схемі."""
+
+
+def validation_message(exc):
+    if isinstance(exc, ValidationError):
+        return "; ".join(
+            f"{'.'.join(map(str, item['loc']))}: {item['msg']}"
+            for item in exc.errors(include_input=False, include_url=False)[:12]
+        )
+    return "Очікується валідний JSON"
+
+
 _client: genai.Client | None = None
 
 
@@ -83,6 +96,7 @@ def generate_json(
     *,
     light: bool = False,
     temperature: float = 0.4,
+    retry_invalid: bool = True,
 ) -> tuple[dict, str]:
     """Повертає (валідований dict, назва моделі). Кидає AIError."""
     if not settings.AI_ENABLED:
@@ -115,8 +129,12 @@ def generate_json(
                 server_retries += 1
                 time.sleep(1.5 * server_retries)
                 continue
-            if isinstance(exc, (ValidationError, json.JSONDecodeError)) and not parse_retried:
-                parse_retried = True
-                continue
-            logger.warning("Gemini call failed: %s", type(exc).__name__)
+            if isinstance(exc, (ValidationError, json.JSONDecodeError)):
+                message = validation_message(exc)
+                if retry_invalid and not parse_retried:
+                    parse_retried = True
+                    prompt += f"\nВиправ формат попередньої відповіді: {message}"
+                    continue
+                raise AIContentError(message) from exc
+            logger.warning("Gemini call failed: %s (%s)", type(exc).__name__, _error_code(exc))
             raise AIError("Gemini недоступний або повернув невалідну відповідь") from exc

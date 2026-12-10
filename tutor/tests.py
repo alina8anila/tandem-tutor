@@ -20,6 +20,8 @@ class SpaShellTests(TestCase):
         assert response.status_code == 200
         assert b"Tandem Tutor" in response.content
         assert b"/manifest.webmanifest" in response.content
+        assert b'<script type="importmap">' in response.content
+        assert b'"/static/js/screens/calibration.js":' in response.content
 
     def test_deep_link_falls_back_to_index(self):
         response = self.client.get("/lesson/123")
@@ -40,6 +42,7 @@ class SpaShellTests(TestCase):
 
         assert response.status_code == 200
         assert "javascript" in response["Content-Type"]
+        assert response["Cache-Control"] == "no-cache"
 
     def test_offline_page_is_served(self):
         response = self.client.get("/offline.html")

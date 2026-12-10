@@ -3,9 +3,9 @@ import re
 from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path, re_path
-from django.views.generic import TemplateView
 
 from tutor import views as tutor_views
+from tutor.views.core import AppView
 
 urlpatterns = [
     path(settings.ADMIN_URL, admin.site.urls),
@@ -21,7 +21,7 @@ _excluded = rf"api/|static/|media/|{re.escape(settings.ADMIN_URL)}"
 urlpatterns += [
     re_path(
         rf"^(?!{_excluded}).*$",
-        TemplateView.as_view(template_name="index.html"),
+        AppView.as_view(),
         name="spa",
     ),
 ]

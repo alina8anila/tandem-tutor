@@ -1,8 +1,9 @@
-/* Головний екран (заглушка Етапу 1): профіль, кімната, інвайт. */
+/* Головний екран: урок дня, профіль, кімната, партнер. */
 
-import { auth, request } from "../api.js";
+import { auth, errorMessage, lessons, request } from "../api.js";
 import { copyText } from "../clipboard.js";
 import { langName, levelLabel } from "../labels.js";
+import { localizedText, uiCopy } from "../ui-copy.js";
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -11,7 +12,9 @@ function el(tag, className, text) {
   return node;
 }
 
-export function renderHome({ user, onLogout, onRecalibrate }) {
+export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
+  const language = user.native_lang;
+  const { home: t, common } = uiCopy(language);
   const room = user.room || {};
   const partner = user.partner;
   const displayName = user.display_name || user.username;
@@ -21,21 +24,199 @@ export function renderHome({ user, onLogout, onRecalibrate }) {
 
   const header = el("div", "home__intro");
   header.append(
-    el("p", "eyebrow", "Привіт"),
+    el("p", "eyebrow", t.hello),
     el("h1", "home__name", displayName),
-    el("p", "home__lead", `Вчиш ${langName(user.target_lang).toLowerCase()}`)
+    el("p", "home__lead", t.learning(langName(user.target_lang, language)))
   );
   screen.append(header);
 
-  // Профіль
+  // --- Урок дня -------------------------------------------------------------
+
+  const lessonCard = el("section", "card lesson-card");
+  screen.append(lessonCard);
+
+  let lessonData = null;
+  let lessonError = "";
+  let generating = false;
+  let polling = null;
+  let offline = false;
+  let loading = true;
+
+  function clearPolling() {
+    if (polling) {
+      clearTimeout(polling);
+      polling = null;
+    }
+  }
+
+  function schedulePolling() {
+    clearPolling();
+    polling = setTimeout(async () => {
+      polling = null;
+      if (!screen.isConnected) return;
+      if (document.hidden) {
+        schedulePolling();
+        return;
+      }
+      try {
+        const data = await lessons.current();
+        lessonData = data.lesson;
+        offline = Boolean(data.offline);
+        lessonError = "";
+      } catch (error) {
+        lessonError = errorMessage(error);
+      }
+      drawLesson();
+    }, 3000);
+  }
+
+  function drawLesson() {
+    clearPolling();
+    lessonCard.replaceChildren();
+
+    const head = el("div", "lesson-card__head");
+    head.append(el("h2", "", t.lesson));
+    if (lessonData?.estimated_minutes) {
+      head.append(el("span", "badge", `${lessonData.estimated_minutes} ${t.minutes}`));
+    }
+    lessonCard.append(head);
+
+    if (lessonError) {
+      lessonCard.append(el("p", "alert", lessonError));
+    }
+
+    if (loading || generating) {
+      const busy = el("div", "lesson-card__busy");
+      busy.append(el("span", "spinner"), el("p", "muted", t.generating));
+      lessonCard.append(busy);
+      return;
+    }
+
+    if (!lessonData) {
+      if (!room.is_full) {
+        lessonCard.append(el("p", "muted", t.partnerRequired));
+        return;
+      }
+      lessonCard.append(el("p", "muted", t.dialogue));
+      const generate = el("button", "btn btn--primary btn--wide", t.generate);
+      generate.type = "button";
+      generate.addEventListener("click", generateLesson);
+      lessonCard.append(generate);
+      return;
+    }
+
+    if (lessonData.status === "generating") {
+      const busy = el("div", "lesson-card__busy");
+      busy.append(el("span", "spinner"), el("p", "muted", t.generating));
+      lessonCard.append(busy);
+      schedulePolling();
+      return;
+    }
+
+    if (lessonData.status === "failed" || lessonData.status === "abandoned") {
+      lessonCard.append(
+        el(
+          "p",
+          "alert",
+          lessonData.status === "abandoned"
+            ? t.abandoned
+            : t.failed
+        )
+      );
+      const retry = el("button", "btn btn--primary btn--wide", common.retry);
+      retry.type = "button";
+      retry.addEventListener("click", generateLesson);
+      lessonCard.append(retry);
+      return;
+    }
+
+    const topic = localizedText(lessonData.topic?.native, language) || t.lessonLabel;
+    lessonCard.append(el("p", "lesson-card__topic", topic));
+    const goal = localizedText(lessonData.goal, language);
+    if (goal) {
+      lessonCard.append(el("p", "muted", goal));
+    }
+
+    const progress = lessonData.progress || { answered: 0, correct: 0, total: 3 };
+    const facts = el("p", "lesson-card__progress muted");
+    if (lessonData.training_completed) {
+      facts.textContent = t.complete;
+    } else if (progress.answered > 0) {
+      facts.textContent = t.progress(progress.answered, progress.total);
+    } else {
+      facts.textContent = t.outline(lessonData.vocabulary?.length || 0);
+    }
+    lessonCard.append(facts);
+
+    if (lessonData.partner) {
+      lessonCard.append(
+        el(
+          "p",
+          "muted",
+          t.partnerProgress(lessonData.partner.name, lessonData.partner.training_completed)
+        )
+      );
+    }
+
+    const open = el(
+      "button",
+      "btn btn--primary btn--wide",
+      lessonData.training_completed ? t.summary : progress.answered > 0 ? t.resume : t.start
+    );
+    open.type = "button";
+    open.addEventListener("click", () => onOpenLesson(lessonData.id));
+    lessonCard.append(open);
+    if (offline) lessonCard.append(el("p", "muted offline-lesson", t.offline));
+  }
+
+  async function generateLesson() {
+    if (generating) return;
+    generating = true;
+    lessonError = "";
+    drawLesson();
+    try {
+      const data = await lessons.generate();
+      lessonData = data;
+      generating = false;
+      if (!screen.isConnected) return;
+      if (["generating", "ready", "active"].includes(data.status)) {
+        onOpenLesson(data.id);
+        return;
+      }
+      drawLesson();
+    } catch (error) {
+      generating = false;
+      lessonError = errorMessage(error);
+      drawLesson();
+    }
+  }
+
+  async function loadLesson() {
+    try {
+      const data = await lessons.current();
+      lessonData = data.lesson;
+      offline = Boolean(data.offline);
+      lessonError = "";
+    } catch (error) {
+      lessonError = errorMessage(error);
+    }
+    loading = false;
+    drawLesson();
+  }
+
+  drawLesson();
+  loadLesson();
+
+  // --- Профіль --------------------------------------------------------------
+
   const profile = el("section", "card");
-  profile.append(el("h2", "", "Твій профіль"));
+  profile.append(el("h2", "", t.profile));
   const facts = el("dl", "facts");
   const rows = [
-    ["Мова навчання", langName(user.target_lang)],
-    ["Рідна мова", langName(user.native_lang)],
-    ["Рівень", levelLabel(user.cefr_level)],
-    ["Серія", `${room.streak_days || 0} дн.`],
+    [t.target, langName(user.target_lang, language)],
+    [t.native, langName(user.native_lang, language)],
+    [common.level, levelLabel(user.cefr_level)],
+    [t.streak, t.days(room.streak_days || 0)],
   ];
   for (const [term, value] of rows) {
     const row = el("div", "facts__row");
@@ -45,37 +226,38 @@ export function renderHome({ user, onLogout, onRecalibrate }) {
   profile.append(facts);
   screen.append(profile);
 
-  // Кімната
+  // --- Кімната --------------------------------------------------------------
+
   const roomCard = el("section", "card");
-  roomCard.append(el("h2", "", "Кімната пари"));
+  roomCard.append(el("h2", "", t.room));
 
   if (room.is_full) {
     const done = el("p", "notice notice--ok");
     done.textContent = partner
-      ? `Ви разом із ${partner.display_name || partner.username}. Можна переходити до уроків.`
-      : "Кімната повна.";
+      ? t.together(partner.display_name || partner.username)
+      : t.roomFull;
     roomCard.append(done);
   } else {
     roomCard.append(
-      el("p", "muted", "Передай цей код партнеру, щоб він приєднався:")
+      el("p", "muted", t.share)
     );
 
     const invite = el("div", "invite");
     invite.append(el("code", "invite__code", room.invite_code || "—"));
 
-    const copyBtn = el("button", "btn btn--ghost", "Скопіювати");
+    const copyBtn = el("button", "btn btn--ghost", common.copy);
     copyBtn.type = "button";
     copyBtn.addEventListener("click", async () => {
       const ok = await copyText(room.invite_code || "");
-      copyBtn.textContent = ok ? "Скопійовано ✓" : "Не вдалося";
+      copyBtn.textContent = ok ? common.copied : common.copyFailed;
       setTimeout(() => {
-        copyBtn.textContent = "Скопіювати";
+        copyBtn.textContent = common.copy;
       }, 1800);
     });
     invite.append(copyBtn);
     roomCard.append(invite);
 
-    const rotate = el("button", "btn btn--quiet", "Згенерувати новий код");
+    const rotate = el("button", "btn btn--quiet", t.rotate);
     rotate.type = "button";
     rotate.addEventListener("click", async () => {
       rotate.disabled = true;
@@ -85,7 +267,7 @@ export function renderHome({ user, onLogout, onRecalibrate }) {
         const codeEl = invite.querySelector(".invite__code");
         if (codeEl) codeEl.textContent = updated.invite_code;
       } catch {
-        rotate.textContent = "Не вдалося оновити код";
+        rotate.textContent = t.rotateFailed;
       } finally {
         rotate.disabled = false;
       }
@@ -94,60 +276,58 @@ export function renderHome({ user, onLogout, onRecalibrate }) {
   }
   screen.append(roomCard);
 
-  // Партнер
+  // --- Партнер --------------------------------------------------------------
+
   const partnerCard = el("section", "card");
-  partnerCard.append(el("h2", "", "Партнер"));
+  partnerCard.append(el("h2", "", t.partner));
   if (partner) {
     partnerCard.append(
       el("p", "", partner.display_name || partner.username),
       el(
         "p",
         "muted",
-        `Вчить ${langName(partner.target_lang).toLowerCase()} · рівень ${levelLabel(
-          partner.cefr_level
-        )}`
+        t.partnerLevel(langName(partner.target_lang, language), levelLabel(partner.cefr_level))
       )
     );
   } else {
-    partnerCard.append(el("p", "muted", "Ще нікого немає — чекаємо на партнера."));
+    partnerCard.append(el("p", "muted", t.waiting));
   }
   screen.append(partnerCard);
 
-  // Наступні кроки
+  // --- Калібрування ---------------------------------------------------------
+
   const next = el("section", "card card--flat");
-  next.append(el("h2", "", "Калібрування"));
+  next.append(el("h2", "", t.calibration));
   if (user.is_calibrated) {
-    if (user.starting_focus) {
-      next.append(el("p", "muted", `Стартовий фокус: ${user.starting_focus}`));
-    }
-    if (user.recommended_topic) {
-      next.append(el("p", "muted", `Рекомендована тема: ${user.recommended_topic}`));
-    }
+    const focus = localizedText(user.starting_focus, language);
+    const topic = localizedText(user.recommended_topic, language);
+    if (focus) next.append(el("p", "muted", `${common.focus}: ${focus}`));
+    if (topic) next.append(el("p", "muted", `${common.topic}: ${topic}`));
     next.append(
       el(
         "p",
         "muted",
-        "Рівень можна оновити будь-коли — історія уроків і словник збережуться."
+        t.progressSaved
       )
     );
-    const again = el("button", "btn btn--quiet btn--wide", "Пройти калібрування ще раз");
+    const again = el("button", "btn btn--quiet btn--wide", common.recalibrate);
     again.type = "button";
     again.addEventListener("click", onRecalibrate);
     next.append(again);
   } else {
-    next.append(el("p", "muted", "Калібрування ще не завершене."));
-    const resume = el("button", "btn btn--primary btn--wide", "Продовжити");
+    next.append(el("p", "muted", t.calibrationPending));
+    const resume = el("button", "btn btn--primary btn--wide", t.continue);
     resume.type = "button";
     resume.addEventListener("click", onRecalibrate);
     next.append(resume);
   }
   screen.append(next);
 
-  const logoutBtn = el("button", "btn btn--quiet btn--wide", "Вийти");
+  const logoutBtn = el("button", "btn btn--quiet btn--wide", t.logout);
   logoutBtn.type = "button";
   logoutBtn.addEventListener("click", async () => {
     logoutBtn.disabled = true;
-    logoutBtn.textContent = "Вихід…";
+    logoutBtn.textContent = t.loggingOut;
     await auth.logout();
     onLogout();
   });

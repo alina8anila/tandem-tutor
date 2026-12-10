@@ -1,6 +1,6 @@
 """Pydantic-схеми структурованих відповідей Gemini."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Phrase(BaseModel):
@@ -25,3 +25,80 @@ class CalibrationResult(BaseModel):
     starting_focus: str = ""
     recommended_topic: str = ""
     placement_notes: str = ""
+
+
+# --- Урок --------------------------------------------------------------------
+
+
+class LessonContent(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class SharedTheme(LessonContent):
+    """Спільна тема пари: обидві мови + нейтральний контекст місії."""
+
+    topic_uk: str = Field(max_length=200)
+    topic_ka: str = Field(max_length=200)
+    mission_context: str
+    dialogue_steps: list[str]
+
+
+class GrammarExample(LessonContent):
+    target: str
+    native: str
+    transliteration: str
+    note: str
+
+
+class LessonGrammar(LessonContent):
+    title: str
+    explanation: str
+    examples: list[GrammarExample]
+    ideas: list[str]
+    common_mistakes: list[str]
+
+
+class LessonWord(LessonContent):
+    target: str
+    native: str
+    transliteration: str
+    example_target: str
+    example_native: str
+    example_transliteration: str
+
+
+class LessonDrill(LessonContent):
+    id: str
+    type: str
+    prompt: str
+    hint: str
+    accepted_answers: list[str]
+    accepted_transliterations: list[str]
+    explanation: str
+    vocab_refs: list[str]
+    transliteration: str
+
+
+class LiveMission(LessonContent):
+    text_target: str
+    text_native: str
+    scenario: str
+    hint: str
+
+
+class UserLesson(LessonContent):
+    topic_target: str = Field(max_length=200)
+    topic_native: str = Field(max_length=200)
+    goal: str
+    grammar: LessonGrammar
+    vocabulary: list[LessonWord]
+    drills: list[LessonDrill]
+    live_mission: LiveMission
+    estimated_minutes: int
+    cefr_level: str
+
+
+class DrillVerdict(BaseModel):
+    is_correct: bool
+    feedback: str = ""
+    corrected_version: str = ""

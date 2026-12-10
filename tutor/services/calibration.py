@@ -9,14 +9,12 @@ from tutor.models import CalibrationSession, Vocabulary, normalize_word
 from tutor.services.ai import client as ai_client
 from tutor.services.ai import calibration as ai_calibration
 from tutor.services.ai.phrases import (
-    INTRO,
-    LOCAL_FOCUS,
-    LOCAL_NOTES,
-    LOCAL_TOPIC,
-    STEP_PROMPTS,
+    STEP_FIELDS,
+    calibration_copy,
     fallback_phrases,
     step3_source,
 )
+from tutor.services.languages import teaching_language, uses_teaching_script
 from tutor.services.level import MAX_CALIBRATION_LEVEL, clamp_level
 
 logger = logging.getLogger(__name__)
@@ -28,10 +26,11 @@ MAX_KNOWN_WORDS = 50
 
 
 class CalibrationError(Exception):
-    def __init__(self, detail: str, status: int = 400):
+    def __init__(self, detail: str, status: int = 400, code: str = "calibration_error"):
         super().__init__(detail)
         self.detail = detail
         self.status = status
+        self.code = code
 
 
 # --- Сесія -------------------------------------------------------------------
@@ -39,7 +38,7 @@ class CalibrationError(Exception):
 
 def start_session(user) -> tuple[CalibrationSession, bool]:
     if not user.survey_completed_at:
-        raise CalibrationError("Спочатку заповни анкету")
+        raise CalibrationError("Спочатку заповни анкету", code="survey_required")
 
     active = (
         CalibrationSession.objects.filter(
@@ -132,7 +131,7 @@ def _prepare_step2(session: CalibrationSession) -> None:
         phrases, model = ai_calibration.generate_phrases(
             target_lang=session.user.target_lang,
             native_lang=session.user.native_lang,
-            explanation_lang=session.user.explanation_lang,
+            explanation_lang=teaching_language(session.user.native_lang),
             script_literacy=session.user.script_literacy,
             known_text=known_text,
         )
@@ -164,7 +163,7 @@ def submit_answers(session: CalibrationSession, answers: list) -> CalibrationSes
         raise CalibrationError("Сесія вже завершена")
 
     step = session.step
-    expected = STEP_PROMPTS.get(step, {}).get("fields", 1)
+    expected = STEP_FIELDS[step]
     if not isinstance(answers, list) or len(answers) != expected:
         raise CalibrationError(f"Потрібно відповідей: {expected}")
 
@@ -195,17 +194,18 @@ def submit_answers(session: CalibrationSession, answers: list) -> CalibrationSes
     return session
 
 
-def _local_result() -> dict:
+def _local_result(language) -> dict:
+    copy = calibration_copy(language)
     return {
         "cefr_level": "A0.0",
         "known_words": [],
-        "starting_focus": LOCAL_FOCUS,
-        "recommended_topic": LOCAL_TOPIC,
-        "placement_notes": LOCAL_NOTES,
+        "starting_focus": copy["starting_focus"],
+        "recommended_topic": copy["recommended_topic"],
+        "placement_notes": copy["placement_notes"],
     }
 
 
-def _normalize_result(raw: dict) -> dict:
+def _normalize_result(raw: dict, language) -> dict:
     words = []
     seen = set()
     for item in raw.get("known_words") or []:
@@ -226,15 +226,20 @@ def _normalize_result(raw: dict) -> dict:
         if len(words) == MAX_KNOWN_WORDS:
             break
 
+    copy = calibration_copy(language)
+
+    def localized_field(key, default):
+        text = str(raw.get(key) or "").strip()
+        return text if uses_teaching_script(text, language) else default
+
     return {
         "cefr_level": clamp_level(
             str(raw.get("cefr_level") or ""), maximum=MAX_CALIBRATION_LEVEL
         ),
         "known_words": words,
-        "starting_focus": str(raw.get("starting_focus") or "").strip() or LOCAL_FOCUS,
-        "recommended_topic": str(raw.get("recommended_topic") or "").strip()
-        or LOCAL_TOPIC,
-        "placement_notes": str(raw.get("placement_notes") or "").strip(),
+        "starting_focus": localized_field("starting_focus", copy["starting_focus"]),
+        "recommended_topic": localized_field("recommended_topic", copy["recommended_topic"]),
+        "placement_notes": localized_field("placement_notes", ""),
     }
 
 
@@ -311,8 +316,9 @@ def _complete(session: CalibrationSession) -> None:
         (item for item in (session.questions or []) if item.get("step") == 3), None
     )
 
+    language = teaching_language(session.user.native_lang)
     if not has_answers:
-        _persist_result(session, _local_result(), ai_model="")
+        _persist_result(session, _local_result(language), ai_model="")
         return
 
     try:
@@ -322,7 +328,7 @@ def _complete(session: CalibrationSession) -> None:
             source=source,
             target_lang=session.user.target_lang,
             native_lang=session.user.native_lang,
-            explanation_lang=session.user.explanation_lang,
+            explanation_lang=language,
             script_literacy=session.user.script_literacy,
         )
     except ai_client.AIError:
@@ -331,7 +337,7 @@ def _complete(session: CalibrationSession) -> None:
         session.save(update_fields=["status"])
         raise
 
-    _persist_result(session, _normalize_result(raw), ai_model=model)
+    _persist_result(session, _normalize_result(raw, language), ai_model=model)
 
 
 # --- Серіалізація для клієнта ------------------------------------------------
@@ -364,16 +370,21 @@ def session_payload(session: CalibrationSession) -> dict:
                 "hint": entry.get("translation", ""),
             }
 
+    copy = calibration_copy(session.user.native_lang)
     prompt = None
     if in_progress:
-        prompt = dict(STEP_PROMPTS.get(session.step, {}))
+        prompt = {
+            "title": f"{copy['step']} {step}",
+            "text": copy["prompts"][step - 1],
+            "fields": STEP_FIELDS[step],
+        }
 
     return {
         "id": str(session.id),
         "status": session.status,
         "step": session.step,
         "progress": {"current": session.step, "total": TOTAL_STEPS},
-        "intro": INTRO,
+        "intro": copy["intro"],
         "prompt": prompt,
         "phrases": phrases,
         "source": source,

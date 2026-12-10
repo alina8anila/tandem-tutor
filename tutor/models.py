@@ -165,3 +165,125 @@ class Vocabulary(models.Model):
     def save(self, *args, **kwargs):
         self.word_key = normalize_word(self.word_target)
         super().save(*args, **kwargs)
+
+
+class Lesson(models.Model):
+    """Спільний урок пари. Один активний урок на кімнату."""
+
+    class Status(models.TextChoices):
+        GENERATING = "generating", "Генерується"
+        READY = "ready", "Готовий"
+        ACTIVE = "active", "У процесі"
+        COMPLETED = "completed", "Завершено"
+        FAILED = "failed", "Помилка"
+        ABANDONED = "abandoned", "Покинуто"
+
+    ACTIVE_STATUSES = (Status.GENERATING, Status.READY, Status.ACTIVE)
+
+    id = models.UUIDField(default=uuid.uuid4, primary_key=True, editable=False)
+    room = models.ForeignKey(
+        Room, on_delete=models.CASCADE, related_name="lessons"
+    )
+    solo_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE,
+        related_name="solo_lessons",
+    )
+    # Канонічна назва теми (українською) для адмінки; повний переклад —
+    # у shared_json: {"topic": {"uk": ..., "ka": ...}, ...}
+    topic = models.CharField(max_length=200)
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.GENERATING
+    )
+    shared_json = models.JSONField(default=dict, blank=True)
+    ai_model = models.CharField(max_length=50, blank=True)
+    prompt_version = models.CharField(max_length=20, blank=True)
+    schema_version = models.CharField(max_length=10, default="3")
+    error_code = models.CharField(max_length=40, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    ready_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["room"],
+                condition=Q(solo_user__isnull=True, status__in=["generating", "ready", "active"]),
+                name="one_active_lesson_per_room",
+            ),
+            models.UniqueConstraint(
+                fields=["solo_user"],
+                condition=Q(status__in=["generating", "ready", "active"]),
+                name="one_active_solo_lesson_per_user",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Lesson {self.topic} ({self.status})"
+
+
+class LessonParticipant(models.Model):
+    """Персональна частина уроку: контент, прогрес, готовність."""
+
+    lesson = models.ForeignKey(
+        Lesson, on_delete=models.CASCADE, related_name="participants"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="lesson_parts",
+    )
+    # Повний AI-вихід, включно з accepted_answers (клієнту не віддаємо).
+    lesson_json = models.JSONField(default=dict)
+    level_before = models.CharField(max_length=6, blank=True)
+    is_ready = models.BooleanField(default=False)
+    ready_at = models.DateTimeField(null=True, blank=True)
+    is_completed = models.BooleanField(default=False)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    practice_round = models.PositiveIntegerField(default=1)
+    # Час завершення першого проходження вправ, до підтвердження місії.
+    training_completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["lesson", "user"], name="unique_lesson_participant"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} @ {self.lesson_id}"
+
+
+class DrillAttempt(models.Model):
+    """Кожна перевірка відповіді у вправі."""
+
+    class CheckedBy(models.TextChoices):
+        LOCAL = "local", "Локально"
+        AI = "ai", "AI"
+
+    participant = models.ForeignKey(
+        LessonParticipant, on_delete=models.CASCADE, related_name="attempts"
+    )
+    drill_id = models.CharField(max_length=16)
+    practice_round = models.PositiveIntegerField(default=1)
+    answer = models.TextField()
+    is_correct = models.BooleanField()
+    feedback = models.TextField(blank=True)
+    corrected_version = models.TextField(blank=True)
+    verdict_key = models.CharField(max_length=64, blank=True, db_index=True)
+    checked_by = models.CharField(max_length=5, choices=CheckedBy.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("created_at",)
+        indexes = [
+            models.Index(
+                fields=["participant", "created_at"],
+                name="drill_participant_created_idx",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.drill_id}: {'ok' if self.is_correct else 'miss'}"

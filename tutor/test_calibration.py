@@ -128,6 +128,40 @@ class CalibrationStartTests(APITestCase):
         assert first.data["prompt"]["fields"] == 1
         assert CalibrationSession.objects.filter(user=user).count() == 1
 
+    def test_georgian_calibration_uses_native_language_with_legacy_english_preference(self):
+        user = make_user(target_lang="uk")
+        user.explanation_lang = "en"
+        user.save(update_fields=["explanation_lang"])
+        self.client.force_authenticate(user)
+
+        started = self.client.post(START_URL)
+        assert "დაწერე" in started.data["prompt"]["text"]
+        assert "გამოცდა" in started.data["intro"]
+        url = answer_url(started.data["id"])
+
+        with patch(
+            "tutor.services.calibration.ai_calibration.evaluate",
+            return_value=({
+                "cefr_level": "A0.2",
+                "known_words": [],
+                "starting_focus": "English explanation",
+                "recommended_topic": "English topic",
+                "placement_notes": "English placement notes",
+            }, "test"),
+        ) as evaluate:
+            second = self.client.post(url, {"answers": ["Привіт"]}, format="json")
+            assert "თარგმნე" in second.data["session"]["prompt"]["text"]
+            third = self.client.post(url, {"answers": ["", ""]}, format="json")
+            assert third.data["session"]["source"]["text"] == "მე სახლში მივდივარ."
+            done = self.client.post(url, {"answers": [""]}, format="json")
+
+        assert done.status_code == 200, done.data
+        result = done.data["session"]["result"]
+        assert evaluate.call_args.kwargs["explanation_lang"] == "ka"
+        assert "ანბანი" in result["starting_focus"]
+        assert "მისალმება" in result["recommended_topic"]
+        assert result["placement_notes"] == ""
+
     def test_other_user_session_is_hidden(self):
         owner = make_user("alina")
         stranger = make_user("giorgi", "uk")

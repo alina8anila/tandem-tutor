@@ -2,6 +2,7 @@ from django.urls import include, path
 
 from accounts.views import MeView
 from tutor import views
+from tutor.views.lessons import LessonReplayView
 
 app_name = "tutor"
 
@@ -27,5 +28,30 @@ urlpatterns = [
         "calibration/<uuid:session_id>/restart/",
         views.CalibrationRestartView.as_view(),
         name="calibration-restart",
+    ),
+    path(
+        "lessons/generate/",
+        views.LessonGenerateView.as_view(),
+        name="lesson-generate",
+    ),
+    path(
+        "lessons/current/",
+        views.LessonCurrentView.as_view(),
+        name="lesson-current",
+    ),
+    path(
+        "lessons/<uuid:lesson_id>/",
+        views.LessonDetailView.as_view(),
+        name="lesson-detail",
+    ),
+    path(
+        "lessons/<uuid:lesson_id>/replay/",
+        LessonReplayView.as_view(),
+        name="lesson-replay",
+    ),
+    path(
+        "lessons/<uuid:lesson_id>/drills/<str:drill_id>/answer/",
+        views.DrillAnswerView.as_view(),
+        name="drill-answer",
     ),
 ]

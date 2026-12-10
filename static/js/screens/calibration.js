@@ -2,16 +2,11 @@
 
 import { auth, calibration, errorMessage } from "../api.js";
 
-const STEP_TITLES = {
-  1: "Що ти вже знаєш?",
-  2: "Переклади фрази",
-  3: "Спробуй сказати сам",
-};
+import { uiCopy } from "../ui-copy.js";
 
-const WAIT_TEXT = {
-  1: "Готуємо фрази…",
-  2: "Зберігаємо…",
-  3: "Оцінюємо відповіді…",
+const EXAMPLES = {
+  uk: "Привіт, дякую, як справи?",
+  ka: "გამარჯობა, მადლობა, როგორ ხარ?",
 };
 
 function el(tag, className, text) {
@@ -21,7 +16,8 @@ function el(tag, className, text) {
   return node;
 }
 
-export function renderCalibration({ onComplete }) {
+export function renderCalibration({ user, onComplete }) {
+  const { calibration: t, common } = uiCopy(user.native_lang);
   const screen = document.createElement("section");
   screen.className = "screen calibration";
 
@@ -37,7 +33,7 @@ export function renderCalibration({ onComplete }) {
     const node = el("div", "calibration__wait");
     node.append(
       el("span", "spinner"),
-      el("p", "muted", text || "Хвилинку…")
+      el("p", "muted", text || t.oneMoment)
     );
     screen.replaceChildren(node);
     window.scrollTo(0, 0);
@@ -46,10 +42,10 @@ export function renderCalibration({ onComplete }) {
   function showFatal(message, retry) {
     const card = el("section", "card");
     card.append(
-      el("h2", "", "Щось пішло не так"),
+      el("h2", "", common.failed),
       el("p", "alert", message)
     );
-    const button = el("button", "btn btn--primary btn--wide", "Спробувати ще раз");
+    const button = el("button", "btn btn--primary btn--wide", common.retry);
     button.type = "button";
     button.addEventListener("click", retry);
     card.append(button);
@@ -79,19 +75,21 @@ export function renderCalibration({ onComplete }) {
         const phrase = phrases[index] || {};
         const cardEl = el("div", "phrase");
         if (phrase.text) {
-          cardEl.append(el("p", "phrase__text", phrase.text));
+          const text = el("p", "phrase__text", phrase.text);
+          text.lang = user.target_lang;
+          cardEl.append(text);
         }
         if (phrase.transliteration) {
           cardEl.append(el("p", "phrase__translit", phrase.transliteration));
         }
         const label = el("label", "field");
-        label.append(el("span", "field__label", "Твій переклад або здогадка"));
+        label.append(el("span", "field__label", t.guess));
         const input = el("input", "field__input");
         input.type = "text";
         input.name = `answer-${index}`;
         input.maxLength = 2000;
         input.autocomplete = "off";
-        input.placeholder = "Можна залишити порожнім";
+        input.placeholder = t.optional;
         input.value = values[index];
         label.append(input);
         cardEl.append(label);
@@ -108,12 +106,12 @@ export function renderCalibration({ onComplete }) {
         fields.append(sourceEl);
       }
       const label = el("label", "field");
-      label.append(el("span", "field__label", "Твій переклад"));
+      label.append(el("span", "field__label", t.translation));
       const input = el("textarea", "field__input");
       input.name = "answer-0";
       input.rows = 3;
       input.maxLength = 2000;
-      input.placeholder = "Можна окремими словами";
+      input.placeholder = t.singleWords;
       input.value = values[0];
       label.append(input);
       fields.append(label);
@@ -121,13 +119,13 @@ export function renderCalibration({ onComplete }) {
     }
 
     const label = el("label", "field");
-    label.append(el("span", "field__label", "Слова, фрази, вітання"));
+    label.append(el("span", "field__label", t.known));
     const input = el("textarea", "field__input");
     input.name = "answer-0";
     input.rows = 5;
     input.maxLength = 2000;
     input.autocomplete = "off";
-    input.placeholder = "Наприклад: გამარჯობა, მადლობა, როგორ ხარ?";
+    input.placeholder = `${t.examples}: ${EXAMPLES[user.target_lang] || ""}`;
     input.value = values[0];
     label.append(input);
     fields.append(label);
@@ -153,7 +151,7 @@ export function renderCalibration({ onComplete }) {
     busy = true;
     draft = answers.slice();
     const currentStep = session.step;
-    showBusy(WAIT_TEXT[currentStep]);
+    showBusy(t.waiting[currentStep - 1]);
 
     try {
       const result = await calibration.answer(session.id, answers);
@@ -177,10 +175,10 @@ export function renderCalibration({ onComplete }) {
 
   function showError(message, failedAnswers) {
     const card = el("section", "card");
-    card.append(el("h2", "", "Не вдалося"), el("p", "alert", message));
+    card.append(el("h2", "", common.failed), el("p", "alert", message));
 
     if (failedAnswers) {
-      const retry = el("button", "btn btn--primary btn--wide", "Спробувати ще раз");
+      const retry = el("button", "btn btn--primary btn--wide", common.retry);
       retry.type = "button";
       retry.addEventListener("click", () => replay(failedAnswers));
       card.append(retry);
@@ -188,11 +186,11 @@ export function renderCalibration({ onComplete }) {
         el(
           "p",
           "muted",
-          "Відповіді збережено — повторимо їх без втрат."
+          t.answersSaved
         )
       );
     } else {
-      const retry = el("button", "btn btn--primary btn--wide", "Повернутися");
+      const retry = el("button", "btn btn--primary btn--wide", common.back);
       retry.type = "button";
       retry.addEventListener("click", draw);
       card.append(retry);
@@ -204,7 +202,7 @@ export function renderCalibration({ onComplete }) {
 
   /** Повтор після збою оцінки: скидаємо сесію й швидко відтворюємо відповіді. */
   async function replay(failedAnswers) {
-    showBusy("Пробуємо ще раз…");
+    showBusy(t.retrying);
     const sequence = [...history, failedAnswers];
     try {
       let state = await calibration.restart(session.id);
@@ -232,7 +230,7 @@ export function renderCalibration({ onComplete }) {
     if (!session) return;
 
     if (session.status === "failed") {
-      showError("Минула спроба не завершилася. Починаємо заново.", null);
+      showError(t.previousFailed, null);
       return;
     }
 
@@ -241,8 +239,8 @@ export function renderCalibration({ onComplete }) {
 
     const head = el("header", "calibration__head");
     head.append(
-      el("p", "eyebrow", `Калібрування · крок ${session.step} із 3`),
-      el("h1", "calibration__title", STEP_TITLES[session.step] || "Крок")
+      el("p", "eyebrow", t.step(session.step)),
+      el("h1", "calibration__title", t.titles[session.step - 1] || t.stepLabel)
     );
     fragment.append(head);
 
@@ -260,7 +258,7 @@ export function renderCalibration({ onComplete }) {
     const submitBtn = el(
       "button",
       "btn btn--primary",
-      session.step === 3 ? "Завершити" : "Далі"
+      session.step === 3 ? t.finish : common.next
     );
     submitBtn.type = "button";
     submitBtn.addEventListener("click", () => submit(readAnswers(card)));
@@ -268,7 +266,7 @@ export function renderCalibration({ onComplete }) {
     const skipBtn = el(
       "button",
       "btn btn--quiet",
-      session.step === 1 ? "Нічого не знаю" : "Пропустити"
+      session.step === 1 ? t.nothingKnown : t.skip
     );
     skipBtn.type = "button";
     skipBtn.addEventListener("click", () => {
@@ -284,7 +282,7 @@ export function renderCalibration({ onComplete }) {
       el(
         "p",
         "muted calibration__hint",
-        "Це не іспит: можна відповідати з помилками або пропустити крок."
+        t.hint
       )
     );
 
@@ -300,7 +298,7 @@ export function renderCalibration({ onComplete }) {
   // --- Старт / відновлення --------------------------------------------------
 
   async function boot() {
-    showBusy("Відновлюємо калібрування…");
+    showBusy(t.restoring);
     try {
       const data = await calibration.start();
       session = data;

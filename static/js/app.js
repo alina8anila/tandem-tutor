@@ -4,19 +4,32 @@
  */
 
 import { auth } from "./api.js";
+import { localeFor, uiCopy } from "./ui-copy.js";
 import { renderAuth } from "./screens/auth.js";
 import { renderCalibration } from "./screens/calibration.js";
 import { renderHome } from "./screens/home.js";
+import { renderLesson } from "./screens/lesson.js";
 import { renderResult } from "./screens/result.js";
 import { renderSurvey } from "./screens/survey.js";
 
 const root = document.getElementById("app-root");
 const statusEl = document.getElementById("server-status");
 
-function setStatus(text, kind) {
+let currentUser = null;
+const lessonPath = /^\/lesson\/([0-9a-f-]{36})\/$/i;
+
+let healthStatus = "pending";
+
+function setStatus(status) {
+  healthStatus = status;
   if (!statusEl) return;
-  statusEl.textContent = text;
-  statusEl.className = `status status--${kind}`;
+  statusEl.textContent = uiCopy(document.documentElement.lang).health[status];
+  statusEl.className = `status status--${status === "offline" ? "error" : status}`;
+}
+
+function setLanguage(user) {
+  document.documentElement.lang = localeFor(user?.native_lang);
+  setStatus(healthStatus);
 }
 
 function show(node) {
@@ -29,12 +42,13 @@ function showBoot() {
   node.className = "screen boot";
   node.innerHTML = `
     <span class="spinner" aria-hidden="true"></span>
-    <p class="muted">Відновлюємо сесію…</p>
+    <p class="muted">Restoring your session…</p>
   `;
   show(node);
 }
 
 function showSurvey(user) {
+  setLanguage(user);
   show(
     renderSurvey({
       user,
@@ -44,8 +58,10 @@ function showSurvey(user) {
 }
 
 function showCalibration(user) {
+  setLanguage(user);
   show(
     renderCalibration({
+      user,
       onComplete: ({ user: updated, session }) => {
         showResult(updated || user, session);
       },
@@ -54,6 +70,7 @@ function showCalibration(user) {
 }
 
 function showResult(user, session) {
+  setLanguage(user);
   show(
     renderResult({
       user,
@@ -65,16 +82,29 @@ function showResult(user, session) {
 }
 
 function showHome(user) {
+  setLanguage(user);
+  currentUser = user;
+  if (location.pathname !== "/") history.replaceState(null, "", "/");
   show(
     renderHome({
       user,
       onLogout: showAuth,
       onRecalibrate: () => showCalibration(user),
+      onOpenLesson: (id) => {
+        history.pushState(null, "", `/lesson/${id}/`);
+        showLesson(user, id);
+      },
     })
   );
 }
 
+function showLesson(user, lessonId) {
+  setLanguage(user);
+  show(renderLesson({ lessonId, nativeLang: user.native_lang, targetLang: user.target_lang, onExit: () => showHome(user) }));
+}
+
 function route(user) {
+  currentUser = user;
   if (!user) {
     showAuth();
     return;
@@ -84,16 +114,21 @@ function route(user) {
   } else if (user.next_screen === "calibration") {
     showCalibration(user);
   } else {
-    showHome(user);
+    const match = location.pathname.match(lessonPath);
+    if (match) showLesson(user, match[1]);
+    else showHome(user);
   }
 }
 
 function showAuth() {
+  currentUser = null;
+  setLanguage(null);
+  if (location.pathname !== "/") history.replaceState(null, "", "/");
   show(renderAuth({ onSuccess: route }));
 }
 
 async function checkHealth() {
-  setStatus("перевіряю…", "pending");
+  setStatus("pending");
   try {
     const res = await fetch("/api/v1/health/", {
       headers: { Accept: "application/json" },
@@ -101,29 +136,14 @@ async function checkHealth() {
     });
     const data = await res.json();
     const ok = res.ok && data.status === "ok";
-    setStatus(ok ? "сервер ok" : "сервер недоступний", ok ? "ok" : "error");
+    setStatus(ok ? "ok" : "error");
   } catch {
-    setStatus("офлайн", "error");
-  }
-}
-
-async function registerServiceWorker() {
-  if (!("serviceWorker" in navigator)) return;
-  try {
-    const registration = await navigator.serviceWorker.register("/sw.js", {
-      scope: "/",
-    });
-    registration.addEventListener("updatefound", () => {
-      console.info("Tandem Tutor: доступне оновлення застосунку");
-    });
-  } catch (error) {
-    console.warn("Service worker не зареєстровано:", error);
+    setStatus("offline");
   }
 }
 
 async function boot() {
   checkHealth();
-  registerServiceWorker();
   showBoot();
 
   const me = await auth.restore();
@@ -135,4 +155,13 @@ boot();
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") checkHealth();
+});
+
+window.addEventListener("popstate", () => route(currentUser));
+
+window.addEventListener("online", async () => {
+  checkHealth();
+  if (!document.querySelector(".offline-lesson")) return;
+  const me = await auth.restore();
+  if (me && document.querySelector(".offline-lesson")) route(me);
 });

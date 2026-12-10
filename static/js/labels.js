@@ -1,13 +1,8 @@
-/* Спільні підписи для мов і рівнів. */
+import { uiCopy } from "./ui-copy.js";
 
-export const LANG_NAMES = {
-  uk: "Українська",
-  ka: "Грузинська",
-  en: "English",
-};
-
-export function langName(code) {
-  return LANG_NAMES[code] || code || "—";
+export function langName(code, locale) {
+  const names = uiCopy(locale).languages;
+  return Object.hasOwn(names, code) ? names[code] : "—";
 }
 
 export function levelLabel(level) {

@@ -12,7 +12,7 @@ from tutor.services.calibration import CalibrationError
 
 
 def _error(exc: CalibrationError) -> Response:
-    return Response({"detail": exc.detail}, status=exc.status)
+    return Response({"detail": exc.detail, "code": exc.code}, status=exc.status)
 
 
 class SurveyView(APIView):

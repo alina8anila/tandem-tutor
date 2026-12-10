@@ -3,11 +3,11 @@
 import { auth, errorMessage } from "../api.js";
 
 const FIELD_LABELS = {
-  username: "Ім'я користувача",
-  password: "Пароль",
-  display_name: "Ім'я",
-  target_lang: "Мова",
-  invite_code: "Інвайт-код",
+  username: "Username",
+  password: "Password",
+  display_name: "Name",
+  target_lang: "Language",
+  invite_code: "Invite code",
 };
 
 function humanize(message) {
@@ -27,67 +27,66 @@ export function renderAuth({ onSuccess }) {
   screen.className = "screen auth";
   screen.innerHTML = `
     <div class="auth__intro">
-      <h1>Вчимо мови<br>одне одного</h1>
+      <h1>Learn each other’s<br>languages</h1>
       <p class="auth__lead">
-        Один застосунок на двох: ти вчиш грузинську — партнер українську.
-        Увійдіть у спільну кімнату й рухайтеся разом.
+        Learn Georgian or Ukrainian with a partner.
       </p>
     </div>
 
     <form class="card form" id="auth-form" novalidate>
-      <div class="segmented" role="tablist" aria-label="Вхід або реєстрація">
-        <button type="button" role="tab" data-mode="login" aria-selected="true">Вхід</button>
-        <button type="button" role="tab" data-mode="register" aria-selected="false">Реєстрація</button>
+      <div class="segmented" role="tablist" aria-label="Sign in or sign up">
+        <button type="button" role="tab" data-mode="login" aria-selected="true">Sign in</button>
+        <button type="button" role="tab" data-mode="register" aria-selected="false">Sign up</button>
       </div>
 
       <label class="field">
-        <span class="field__label">Ім'я користувача</span>
+        <span class="field__label">Username</span>
         <input class="field__input" name="username" autocomplete="username"
                autocapitalize="none" spellcheck="false" required>
       </label>
 
       <label class="field">
-        <span class="field__label">Пароль</span>
+        <span class="field__label">Password</span>
         <input class="field__input" name="password" type="password"
                autocomplete="current-password" required>
       </label>
 
       <div class="register-only" hidden>
         <label class="field">
-          <span class="field__label">Як тебе звати?</span>
+          <span class="field__label">Name</span>
           <input class="field__input" name="display_name" autocomplete="name"
-                 maxlength="50" placeholder="Аліна">
+                 maxlength="50" placeholder="Your name">
         </label>
 
         <fieldset class="field field--choice">
-          <legend class="field__label">Яку мову вчиш?</legend>
+          <legend class="field__label">Which language are you learning?</legend>
           <div class="choices">
             <label class="choice">
               <input type="radio" name="target_lang" value="ka" checked>
-              <span>Грузинську</span>
+              <span>Georgian</span>
             </label>
             <label class="choice">
               <input type="radio" name="target_lang" value="uk">
-              <span>Українську</span>
+              <span>Ukrainian</span>
             </label>
           </div>
         </fieldset>
 
         <label class="field">
           <span class="field__label">
-            Інвайт-код партнера <span class="field__hint">(необов'язково)</span>
+            Invite code партнера <span class="field__hint">(optional)</span>
           </span>
           <input class="field__input" name="invite_code" maxlength="8"
                  autocapitalize="characters" spellcheck="false" placeholder="ABC123">
           <span class="field__hint">
-            Перший учасник створює кімнату без коду й ділиться ним із партнером.
+            Starting a room? Leave this blank and share your code with your partner afterward.
           </span>
         </label>
       </div>
 
       <p class="alert" id="auth-error" role="alert" hidden></p>
 
-      <button class="btn btn--primary" type="submit" id="auth-submit">Увійти</button>
+      <button class="btn btn--primary" type="submit" id="auth-submit">Sign in</button>
     </form>
   `;
 
@@ -110,7 +109,7 @@ export function renderAuth({ onSuccess }) {
       "autocomplete",
       next === "register" ? "new-password" : "current-password"
     );
-    submitEl.textContent = next === "register" ? "Зареєструватися" : "Увійти";
+    submitEl.textContent = next === "register" ? "Sign up" : "Sign in";
     clearError();
   }
 
@@ -128,7 +127,7 @@ export function renderAuth({ onSuccess }) {
     submitEl.disabled = busy;
     form.setAttribute("aria-busy", String(busy));
     if (busy) submitEl.dataset.idleLabel = submitEl.textContent;
-    submitEl.textContent = busy ? "Хвилинку…" : submitEl.dataset.idleLabel || "Увійти";
+    submitEl.textContent = busy ? "One moment…" : submitEl.dataset.idleLabel || "Sign in";
   }
 
   for (const tab of tabs) {
@@ -144,7 +143,7 @@ export function renderAuth({ onSuccess }) {
     const password = String(data.get("password") || "");
 
     if (!username || !password) {
-      showError("Заповни ім'я користувача та пароль");
+      showError("Enter your username and password.");
       return;
     }
 
@@ -166,7 +165,7 @@ export function renderAuth({ onSuccess }) {
       }
       onSuccess(user);
     } catch (error) {
-      showError(errorMessage(error));
+      showError(error.status === 0 ? "Couldn’t reach the server." : errorMessage(error));
     } finally {
       setBusy(false);
     }

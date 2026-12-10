@@ -730,3 +730,161 @@ textarea.field__input {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* --- Урок --------------------------------------------------------------- */
+
+.lesson-card,
+.lesson .card {
+  display: grid;
+  gap: 12px;
+}
+
+.lesson-card__head,
+.lesson-card__busy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lesson-card__busy {
+  justify-content: flex-start;
+}
+
+.lesson-card__topic,
+.drill__prompt {
+  font-size: 1.2rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.lesson__back {
+  justify-self: start;
+}
+
+.lesson__head,
+.example,
+.word-cards,
+.word-card__reveal,
+.drill__actions {
+  display: grid;
+  gap: 8px;
+}
+
+.lesson__head h1 {
+  margin: 0;
+  font-size: clamp(1.5rem, 5vw, 2rem);
+  overflow-wrap: anywhere;
+}
+
+.lesson__meta,
+.example__translit,
+.word-card__translit,
+.word-card__hint {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.lesson .steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.steps__button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 0;
+  border-top: 3px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.steps__button[aria-current="step"] {
+  border-top-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.steps__button:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.examples {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.example,
+.word-card {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  overflow-wrap: anywhere;
+}
+
+.example__target,
+.word-card__target,
+.summary__score {
+  font-weight: 700;
+}
+
+.mistakes__title {
+  font-weight: 650;
+}
+
+.mistakes__list {
+  margin: 4px 0 0;
+  padding-inline-start: 1.25rem;
+}
+
+.word-card {
+  width: 100%;
+  min-height: 56px;
+  display: grid;
+  gap: 6px;
+  text-align: start;
+  color: var(--text);
+  font: inherit;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.word-card.is-flipped {
+  border-color: var(--accent);
+}
+
+.word-card__reveal[hidden] {
+  display: none;
+}
+
+.drill__feedback,
+.drill__prompt {
+  white-space: pre-line;
+}
+
+.grammar__text {
+  line-height: 1.65;
+  white-space: pre-line;
+}
+
+.example__note,
+.drill__explanation {
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--accent);
+}
+
+.drill__hint summary {
+  min-height: 44px;
+  align-content: center;
+  color: var(--accent);
+  cursor: pointer;
+}

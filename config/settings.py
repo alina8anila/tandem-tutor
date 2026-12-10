@@ -121,7 +121,7 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-LANGUAGE_CODE = "uk"
+LANGUAGE_CODE = "en"
 TIME_ZONE = "Europe/Kyiv"
 USE_I18N = True
 USE_TZ = True
@@ -203,6 +203,10 @@ GEMINI_MODEL = env("GEMINI_MODEL")
 GEMINI_MODEL_LIGHT = env("GEMINI_MODEL_LIGHT")
 PROMPT_VERSION = "0.1"
 SCHEMA_VERSION = "2"
+
+# Перевірка вправ: кеш вердиктів і ліміт AI-fallback на користувача.
+DRILL_VERDICT_TTL = 60 * 60 * 24 * 30
+DRILL_AI_PER_MINUTE = 20
 
 # --- Адмінка -----------------------------------------------------------------
 

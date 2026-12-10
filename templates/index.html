@@ -1,10 +1,10 @@
 {% load static %}<!doctype html>
-<html lang="uk">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Tandem Tutor</title>
-  <meta name="description" content="Вчимо мови одне одного — разом.">
+  <meta name="description" content="Learn each other’s languages.">
   <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -22,16 +22,18 @@
         <span class="brand__mark" aria-hidden="true"></span>
         Tandem Tutor
       </span>
-      <span id="server-status" class="status status--pending" role="status" aria-live="polite">перевіряю…</span>
+      <span id="server-status" class="status status--pending" role="status" aria-live="polite">Checking…</span>
     </header>
 
     <main id="app-root" class="app__main"></main>
   </div>
 
   <noscript>
-    <p class="noscript">Для роботи застосунку потрібен JavaScript.</p>
+    <p class="noscript">This app requires JavaScript.</p>
   </noscript>
 
-  <script type="module" src="{% static 'js/app.js' %}"></script>
+  <script type="importmap">{{ module_import_map|safe }}</script>
+  <script src="{% static 'js/pwa.js' %}?v={{ frontend_release }}" defer></script>
+  <script type="module" src="{% static 'js/app.js' %}?v={{ frontend_release }}"></script>
 </body>
 </html>

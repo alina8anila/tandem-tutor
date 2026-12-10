@@ -1,0 +1,216 @@
+const copy = {
+  en: {
+    languages: { uk: "Ukrainian", ka: "Georgian", en: "English" },
+    health: { pending: "Checking…", ok: "Online", error: "Server unavailable", offline: "Offline" },
+    common: {
+      next: "Next", save: "Saving…", retry: "Try again", back: "Go back", home: "Home",
+      failed: "Something went wrong", level: "Level", focus: "Starting focus",
+      topic: "Recommended topic", invite: "Invite your partner", copy: "Copy code",
+      copied: "Copied ✓", copyFailed: "Couldn’t copy", recalibrate: "Recalibrate",
+    },
+    home: {
+      hello: "Hello", learning: (language) => `Learning ${language}`, lesson: "Today’s lesson",
+      minutes: "min", generating: "Preparing the lesson…", partnerRequired: "Invite your partner to start a shared lesson.",
+      dialogue: "Learn words and phrases for a conversation together.", generate: "Generate lesson",
+      failed: "Couldn’t generate the lesson. Try again.", abandoned: "Generate a new shared lesson.",
+      lessonLabel: "Lesson", complete: "Practice complete.", progress: (done, total) => `${done} of ${total} exercises done.`,
+      outline: (count) => `Grammar, ${count} flashcards and 3 exercises.`,
+      partnerProgress: (name, done) => `${name} · ${done ? "practice complete" : "practice in progress"}`,
+      summary: "View summary", resume: "Continue lesson", start: "Start lesson",
+      offline: "Offline · read-only lesson.", profile: "Your profile", target: "Learning language",
+      native: "Native language", streak: "Streak", days: (count) => `${count} days`,
+      room: "Shared room", together: (name) => `You’re paired with ${name}.`, roomFull: "The room is full.",
+      share: "Share this code so your partner can join.", rotate: "Generate a new code",
+      rotateFailed: "Couldn’t generate a new code", partner: "Partner", waiting: "Waiting for your partner to join.",
+      partnerLevel: (language, level) => `Learning ${language} · Level ${level}`,
+      calibration: "Placement check", progressSaved: "You can check your level again anytime and keep your lesson history and vocabulary.",
+      calibrationPending: "Finish the placement check to get a lesson.", continue: "Continue",
+      logout: "Sign out", loggingOut: "Signing out…",
+    },
+    survey: {
+      eyebrow: "Getting started · 1 of 2", title: "First, the alphabet",
+      description: (language) => `You’re learning ${language}. Your answer helps us choose the reading level and transliteration.`,
+      question: (language) => `Can you read the ${language} alphabet?`,
+      fluent: ["Yes, fluently", "I can read comfortably"], some: ["A little", "I recognize familiar words"],
+      none: ["Not yet", "I’m starting with the alphabet"], required: "Choose one option.",
+    },
+    calibration: {
+      titles: ["What do you already know?", "Translate the phrases", "Try writing a sentence"],
+      waiting: ["Preparing phrases…", "Saving…", "Checking your answers…"],
+      oneMoment: "One moment…", guess: "Your translation or guess", optional: "You can leave this blank",
+      translation: "Your translation", singleWords: "Single words are fine", known: "Words, phrases, and greetings",
+      examples: "For example", answersSaved: "Your answers are saved for the retry.", retrying: "Trying again…",
+      previousFailed: "The previous check didn’t finish. Start again to try once more.",
+      step: (step) => `Placement check · Step ${step} of 3`, stepLabel: "Step",
+      finish: "Finish", nothingKnown: "I don’t know any yet", skip: "Skip",
+      hint: "Mistakes are fine, and you can skip any step.", restoring: "Restoring the placement check…",
+    },
+    result: {
+      complete: "Placement check complete", levelIn: (language) => `Your starting level in ${language}.`,
+      meaning: "What this means", known: "Words you already know", ownWords: "Words from your answers",
+      saved: "These words are saved for practice in lessons.",
+      invite: "Your shared lesson will be available after your partner joins and completes the placement check.",
+    },
+    errors: {
+      network: "Couldn’t reach the server.", request: "Couldn’t complete the request.", session: "Sign in again to continue.",
+      missing: "We couldn’t find what you requested.", throttled: "Too many requests. Try again in a moment.",
+      partner_required: "Invite your partner to start a shared lesson.", partner_not_calibrated: "Your partner needs to complete the placement check first.",
+      calibration_required: "Complete the placement check first.", survey_required: "Fill in the alphabet survey first.",
+      ai_failed: "The exercise service is unavailable. Try again.", check_throttled: "Too many checks. Try again in a moment.",
+      room_required: "Create or join a room first.", lesson_not_ready: "The lesson isn’t ready yet.",
+      practice_not_finished: "Finish all the exercises first.", practice_round_changed: "The round changed. Refresh the lesson.",
+      answer_empty: "Enter an answer.",
+    },
+    offline: ["You’re offline", "Check your connection to get back to Tandem Tutor."],
+  },
+  uk: {
+    languages: { uk: "українська", ka: "грузинська", en: "англійська" },
+    health: { pending: "Перевіряю…", ok: "Сервер доступний", error: "Сервер недоступний", offline: "Немає з’єднання" },
+    common: {
+      next: "Далі", save: "Зберігаємо…", retry: "Спробувати ще раз", back: "Повернутися", home: "На головну",
+      failed: "Щось пішло не так", level: "Рівень", focus: "Стартовий фокус",
+      topic: "Рекомендована тема", invite: "Запроси партнера", copy: "Скопіювати код",
+      copied: "Скопійовано ✓", copyFailed: "Не вдалося скопіювати", recalibrate: "Пройти калібрування ще раз",
+    },
+    home: {
+      hello: "Привіт", learning: (language) => `Мова навчання · ${language}`, lesson: "Урок дня",
+      minutes: "хв", generating: "Готуємо урок…", partnerRequired: "Запроси партнера, щоб почати спільний урок.",
+      dialogue: "Вивчіть слова й репліки для спільного діалогу.", generate: "Згенерувати урок",
+      failed: "Не вдалося згенерувати урок. Спробуй ще раз.", abandoned: "Згенеруй новий спільний урок.",
+      lessonLabel: "Урок", complete: "Тренування завершено.", progress: (done, total) => `Пройдено вправ: ${done} із ${total}.`,
+      outline: (count) => `Граматика, картки (${count}) і три вправи.`,
+      partnerProgress: (name, done) => `${name} · ${done ? "тренування завершено" : "тренування триває"}`,
+      summary: "Відкрити підсумок", resume: "Продовжити урок", start: "Почати урок",
+      offline: "Офлайн · доступний перегляд уроку.", profile: "Твій профіль", target: "Мова навчання",
+      native: "Рідна мова", streak: "Серія", days: (count) => `${count} дн.`,
+      room: "Кімната пари", together: (name) => `Ви в парі з ${name}.`, roomFull: "Кімната повна.",
+      share: "Передай цей код партнеру, щоб він приєднався.", rotate: "Згенерувати новий код",
+      rotateFailed: "Не вдалося оновити код", partner: "Партнер", waiting: "Чекаємо, поки партнер приєднається.",
+      partnerLevel: (language, level) => `Мова навчання · ${language} · Рівень ${level}`,
+      calibration: "Калібрування", progressSaved: "Можеш перевірити свій рівень знову. Історія уроків і словник збережуться.",
+      calibrationPending: "Заверши калібрування, щоб отримати урок.", continue: "Продовжити",
+      logout: "Вийти", loggingOut: "Виходимо…",
+    },
+    survey: {
+      eyebrow: "Знайомство · 1 із 2", title: "Спочатку — про абетку",
+      description: (language) => `Мова навчання — ${language}. Відповідь допоможе підібрати транскрипцію та складність тексту.`,
+      question: (language) => `Чи вмієш читати цією мовою (${language})?`,
+      fluent: ["Так, вільно", "Читаю без проблем"], some: ["Трохи", "Розбираю знайомі слова"],
+      none: ["Ще ні", "Починаю з абетки"], required: "Обери один із варіантів.",
+    },
+    calibration: {
+      titles: ["Що ти вже знаєш?", "Переклади фрази", "Спробуй написати речення"],
+      waiting: ["Готуємо фрази…", "Зберігаємо…", "Оцінюємо відповіді…"],
+      oneMoment: "Хвилинку…", guess: "Твій переклад або здогадка", optional: "Можна залишити порожнім",
+      translation: "Твій переклад", singleWords: "Можна окремими словами", known: "Слова, фрази, вітання",
+      examples: "Наприклад", answersSaved: "Відповіді збережено для повторної спроби.", retrying: "Пробуємо ще раз…",
+      previousFailed: "Минула спроба не завершилася. Почни калібрування знову.",
+      step: (step) => `Калібрування · Крок ${step} із 3`, stepLabel: "Крок",
+      finish: "Завершити", nothingKnown: "Ще нічого не знаю", skip: "Пропустити",
+      hint: "Можна помилятися або пропустити будь-який крок.", restoring: "Відновлюємо калібрування…",
+    },
+    result: {
+      complete: "Калібрування завершено", levelIn: (language) => `Твій стартовий рівень · ${language}.`,
+      meaning: "Що це означає", known: "Слів уже знаю", ownWords: "Слова з твоїх відповідей",
+      saved: "Ці слова збережені для повторення в уроках.",
+      invite: "Спільний урок стане доступним, коли партнер приєднається й пройде калібрування.",
+    },
+    errors: {
+      network: "Немає зв’язку з сервером.", request: "Не вдалося виконати запит.", session: "Увійди знову, щоб продовжити.",
+      missing: "Запитані дані не знайдено.", throttled: "Забагато запитів. Спробуй за мить.",
+      partner_required: "Запроси партнера, щоб почати спільний урок.", partner_not_calibrated: "Спочатку партнер має пройти калібрування.",
+      calibration_required: "Спочатку пройди калібрування.", survey_required: "Спочатку заповни анкету про абетку.",
+      ai_failed: "Навчальний сервіс недоступний. Спробуй ще раз.", check_throttled: "Забагато перевірок. Спробуй за мить.",
+      room_required: "Спочатку створи кімнату або приєднайся до неї.", lesson_not_ready: "Урок ще готується.",
+      practice_not_finished: "Спочатку пройди всі вправи.", practice_round_changed: "Проходження змінилося. Онови урок.",
+      answer_empty: "Введи відповідь.",
+    },
+    offline: ["Немає інтернету", "Перевір з’єднання, щоб повернутися до Tandem Tutor."],
+  },
+  ka: {
+    languages: { uk: "უკრაინული", ka: "ქართული", en: "ინგლისური" },
+    health: { pending: "კავშირი მოწმდება…", ok: "კავშირი აქტიურია", error: "სერვერი მიუწვდომელია", offline: "კავშირი არ არის" },
+    common: {
+      next: "შემდეგი", save: "ინახება…", retry: "სცადე ხელახლა", back: "უკან დაბრუნება", home: "მთავარ გვერდზე",
+      failed: "დაფიქსირდა შეცდომა", level: "დონე", focus: "საწყისი მიზანი",
+      topic: "რეკომენდებული თემა", invite: "მოიწვიე პარტნიორი", copy: "კოდის კოპირება",
+      copied: "დაკოპირდა ✓", copyFailed: "კოდი ვერ დაკოპირდა", recalibrate: "დონის ხელახლა შემოწმება",
+    },
+    home: {
+      hello: "გამარჯობა", learning: (language) => `შესასწავლი ენა · ${language}`, lesson: "დღის გაკვეთილი",
+      minutes: "წთ", generating: "გაკვეთილი მზადდება…", partnerRequired: "ერთობლივი გაკვეთილის დასაწყებად მოიწვიე პარტნიორი.",
+      dialogue: "ისწავლეთ სიტყვები და ფრაზები, რომ ერთად ისაუბროთ.", generate: "გაკვეთილის შექმნა",
+      failed: "გაკვეთილი ვერ შეიქმნა. სცადე ხელახლა.", abandoned: "შექმენი ახალი ერთობლივი გაკვეთილი.",
+      lessonLabel: "გაკვეთილი", complete: "ვარჯიში დასრულებულია.", progress: (done, total) => `შესრულებული სავარჯიშოები: ${done} / ${total}.`,
+      outline: (count) => `გრამატიკა, ${count} ბარათი და 3 სავარჯიშო.`,
+      partnerProgress: (name, done) => `${name} · ${done ? "ვარჯიში დასრულებულია" : "ვარჯიში მიმდინარეობს"}`,
+      summary: "შეჯამების ნახვა", resume: "გაკვეთილის გაგრძელება", start: "გაკვეთილის დაწყება",
+      offline: "ოფლაინ · გაკვეთილის ნახვა შესაძლებელია.", profile: "შენი პროფილი", target: "შესასწავლი ენა",
+      native: "მშობლიური ენა", streak: "ზედიზედ გავლილი დღეები", days: (count) => `${count} დღე`,
+      room: "საერთო ოთახი", together: (name) => `შენი პარტნიორია ${name}.`, roomFull: "ოთახი სავსეა.",
+      share: "გაუზიარე კოდი პარტნიორს, რომ შემოგიერთდეს.", rotate: "ახალი კოდის შექმნა",
+      rotateFailed: "ახალი კოდი ვერ შეიქმნა", partner: "პარტნიორი", waiting: "ველოდებით პარტნიორის შემოერთებას.",
+      partnerLevel: (language, level) => `შესასწავლი ენა · ${language} · დონე ${level}`,
+      calibration: "დონის შემოწმება", progressSaved: "დონის შემოწმება ნებისმიერ დროს შეგიძლია. გაკვეთილების ისტორია და ლექსიკა შენახული იქნება.",
+      calibrationPending: "გაკვეთილის მისაღებად დაასრულე დონის შემოწმება.", continue: "გაგრძელება",
+      logout: "გასვლა", loggingOut: "ანგარიშიდან გასვლა…",
+    },
+    survey: {
+      eyebrow: "დაწყება · 1 / 2", title: "ჯერ ანბანის შესახებ",
+      description: (language) => `შესასწავლი ენაა ${language}. შენი პასუხი დაგვეხმარება ტექსტის სირთულისა და ტრანსლიტერაციის შერჩევაში.`,
+      question: (language) => `შეგიძლია ამ ენაზე კითხვა (${language})?`,
+      fluent: ["დიახ, თავისუფლად", "კითხვა არ მიჭირს"], some: ["ცოტათი", "ნაცნობ სიტყვებს ვცნობ"],
+      none: ["ჯერ არა", "ანბანით ვიწყებ"], required: "აირჩიე ერთ-ერთი პასუხი.",
+    },
+    calibration: {
+      titles: ["რა იცი უკვე?", "თარგმნე ფრაზები", "სცადე წინადადების დაწერა"],
+      waiting: ["ვამზადებთ ფრაზებს…", "ინახება…", "პასუხები მოწმდება…"],
+      oneMoment: "ერთი წუთით…", guess: "შენი თარგმანი ან ვარაუდი", optional: "შეგიძლია ცარიელი დატოვო",
+      translation: "შენი თარგმანი", singleWords: "ცალკეული სიტყვებიც საკმარისია", known: "სიტყვები, ფრაზები, მისალმებები",
+      examples: "მაგალითად", answersSaved: "პასუხები შენახულია ხელახლა საცდელად.", retrying: "კიდევ ერთხელ ვცდით…",
+      previousFailed: "წინა შემოწმება ვერ დასრულდა. სცადე თავიდან.",
+      step: (step) => `დონის შემოწმება · ნაბიჯი ${step} / 3`, stepLabel: "ნაბიჯი",
+      finish: "დასრულება", nothingKnown: "ჯერ არაფერი ვიცი", skip: "გამოტოვება",
+      hint: "შეცდომები დასაშვებია. შეგიძლია ნებისმიერი ნაბიჯი გამოტოვო.", restoring: "დონის შემოწმება იტვირთება…",
+    },
+    result: {
+      complete: "დონის შემოწმება დასრულებულია", levelIn: (language) => `შენი საწყისი დონე · ${language}.`,
+      meaning: "რას ნიშნავს ეს", known: "უკვე ნაცნობი სიტყვები", ownWords: "სიტყვები შენი პასუხებიდან",
+      saved: "ეს სიტყვები შენახულია გაკვეთილზე გასამეორებლად.",
+      invite: "ერთობლივი გაკვეთილი ხელმისაწვდომი იქნება, როცა პარტნიორი შემოგიერთდება და დონის შემოწმებას დაასრულებს.",
+    },
+    errors: {
+      network: "სერვერთან დაკავშირება ვერ მოხერხდა.", request: "მოთხოვნა ვერ შესრულდა.", session: "გასაგრძელებლად ისევ შედი ანგარიშში.",
+      missing: "მოთხოვნილი მონაცემები ვერ მოიძებნა.", throttled: "ძალიან ბევრი მოთხოვნაა. ცოტა ხანში სცადე.",
+      partner_required: "ერთობლივი გაკვეთილის დასაწყებად მოიწვიე პარტნიორი.", partner_not_calibrated: "პარტნიორმა ჯერ დონის შემოწმება უნდა დაასრულოს.",
+      calibration_required: "ჯერ დონის შემოწმება დაასრულე.", survey_required: "ჯერ ანბანის შესახებ კითხვას უპასუხე.",
+      ai_failed: "სასწავლო სერვისი მიუწვდომელია. სცადე ხელახლა.", check_throttled: "ძალიან ბევრი შემოწმებაა. ცოტა ხანში სცადე.",
+      room_required: "ჯერ შექმენი ოთახი ან შეუერთდი მას.", lesson_not_ready: "გაკვეთილი ჯერ მზადდება.",
+      practice_not_finished: "ჯერ ყველა სავარჯიშო შეასრულე.", practice_round_changed: "რაუნდი შეიცვალა. განაახლე გაკვეთილი.",
+      answer_empty: "შეიყვანე პასუხი.",
+    },
+    offline: ["ინტერნეტთან კავშირი არ არის", "Tandem Tutor-ში დასაბრუნებლად შეამოწმე ინტერნეტთან კავშირი."],
+  },
+};
+
+const scriptByLanguage = {
+  uk: /\p{Script=Cyrillic}/u,
+  ka: /\p{Script=Georgian}/u,
+  en: /\p{Script=Latin}/u,
+};
+
+export function localeFor(language) {
+  return Object.hasOwn(copy, language) ? language : "en";
+}
+
+export function uiCopy(language) {
+  return copy[localeFor(language)];
+}
+
+export function localizedText(text, language) {
+  if (typeof text !== "string" || !text) return "";
+  const prose = text.replace(/«[^»]*»|“[^”]*”|"[^"]*"/g, "");
+  const letters = prose.match(/\p{Letter}/gu) || [];
+  const script = scriptByLanguage[localeFor(language)];
+  return letters.filter((letter) => script.test(letter)).length > letters.length / 2 ? text : "";
+}

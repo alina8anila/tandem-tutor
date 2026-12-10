@@ -174,6 +174,7 @@ def evaluate(
         known_text = "\n".join(answers_by_step.get(1, []))
         result = mock.evaluate(
             target_lang=target_lang,
+            native_lang=native_lang,
             known_text=known_text,
             answers_by_step=answers_by_step,
         )

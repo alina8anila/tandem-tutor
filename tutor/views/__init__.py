@@ -1,4 +1,10 @@
 from tutor.views.core import health, manifest, offline, service_worker
+from tutor.views.lessons import (
+    DrillAnswerView,
+    LessonCurrentView,
+    LessonDetailView,
+    LessonGenerateView,
+)
 from tutor.views.onboarding import (
     CalibrationAnswerView,
     CalibrationDetailView,
@@ -20,4 +26,8 @@ __all__ = [
     "CalibrationDetailView",
     "CalibrationAnswerView",
     "CalibrationRestartView",
+    "LessonGenerateView",
+    "LessonCurrentView",
+    "LessonDetailView",
+    "DrillAnswerView",
 ]

@@ -79,7 +79,7 @@ class RegisterSerializer(serializers.Serializer):
     def validate_username(self, value):
         value = value.strip()
         if User.objects.filter(username__iexact=value).exists():
-            raise serializers.ValidationError("Це ім'я вже зайняте")
+            raise serializers.ValidationError("This username is already taken.")
         return value
 
     def validate_password(self, value):
@@ -98,21 +98,21 @@ class RegisterSerializer(serializers.Serializer):
                 room = Room.objects.get(invite_code=code)
             except Room.DoesNotExist:
                 raise serializers.ValidationError(
-                    {"invite_code": "Код недійсний"}
+                    {"invite_code": "The invite code is invalid."}
                 ) from None
             if room.members.count() >= 2:
                 raise serializers.ValidationError(
-                    {"invite_code": "Кімната вже повна"}
+                    {"invite_code": "This room is already full."}
                 )
             attrs["room"] = room
         else:
             # Публічної реєстрації немає: перший користувач створює кімнату,
             # усі наступні приєднуються лише за інвайтом.
             if User.objects.exists():
-                raise PermissionDenied("Реєстрація без інвайт-коду закрита")
+                raise PermissionDenied("An invite code is required to sign up.")
             if not attrs.get("target_lang"):
                 raise serializers.ValidationError(
-                    {"target_lang": "Обери мову навчання"}
+                    {"target_lang": "Choose a language to learn."}
                 )
         return attrs
 
@@ -129,13 +129,13 @@ class RegisterSerializer(serializers.Serializer):
                 room = Room.objects.select_for_update().get(invite_code=invite_code)
                 if room.members.count() >= 2:
                     raise serializers.ValidationError(
-                        {"invite_code": "Кімната вже повна"}
+                        {"invite_code": "This room is already full."}
                     )
                 # Мову навчання визначає пара, а не клієнт.
                 target_lang = room.lang_b
             else:
                 if User.objects.exists():
-                    raise PermissionDenied("Реєстрація без інвайт-коду закрита")
+                    raise PermissionDenied("An invite code is required to sign up.")
                 target_lang = validated_data["target_lang"]
                 room = Room.objects.create(
                     lang_a=target_lang, lang_b=OPPOSITE[target_lang]

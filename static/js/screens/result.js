@@ -2,6 +2,7 @@
 
 import { copyText } from "../clipboard.js";
 import { langName } from "../labels.js";
+import { localizedText, uiCopy } from "../ui-copy.js";
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -11,6 +12,8 @@ function el(tag, className, text) {
 }
 
 export function renderResult({ user, session, onHome, onRecalibrate }) {
+  const language = user.native_lang;
+  const { result: t, common } = uiCopy(language);
   const result = session?.result || {};
   const level = result.cefr_level || user.cefr_level || "A0.0";
   const words = Array.isArray(result.known_words) ? result.known_words : [];
@@ -21,39 +24,41 @@ export function renderResult({ user, session, onHome, onRecalibrate }) {
 
   const intro = el("header", "result__intro");
   intro.append(
-    el("p", "eyebrow", "Калібрування завершено"),
+    el("p", "eyebrow", t.complete),
     el("div", "result__level", level),
     el(
       "p",
       "result__lead",
-      `Твій стартовий рівень у ${langName(user.target_lang).toLowerCase()}.`
+      t.levelIn(langName(user.target_lang, language))
     )
   );
   screen.append(intro);
 
   const factsCard = el("section", "card");
-  factsCard.append(el("h2", "", "Що це означає"));
+  factsCard.append(el("h2", "", t.meaning));
   const facts = el("dl", "facts");
   const rows = [
-    ["Рівень", level],
-    ["Слів уже знаю", String(words.length)],
-    ["Стартовий фокус", result.starting_focus || user.starting_focus || "—"],
-    ["Рекомендована тема", result.recommended_topic || user.recommended_topic || "—"],
+    [common.level, level],
+    [t.known, String(words.length)],
+    [common.focus, localizedText(result.starting_focus || user.starting_focus, language)],
+    [common.topic, localizedText(result.recommended_topic || user.recommended_topic, language)],
   ];
   for (const [term, value] of rows) {
+    if (!value) continue;
     const row = el("div", "facts__row");
     row.append(el("dt", "", term), el("dd", "", value));
     facts.append(row);
   }
   factsCard.append(facts);
-  if (result.placement_notes) {
-    factsCard.append(el("p", "result__notes", result.placement_notes));
+  const placementNotes = localizedText(result.placement_notes, language);
+  if (placementNotes) {
+    factsCard.append(el("p", "result__notes", placementNotes));
   }
   screen.append(factsCard);
 
   if (words.length) {
     const vocab = el("section", "card");
-    vocab.append(el("h2", "", "Слова з твоєї відповіді"));
+    vocab.append(el("h2", "", t.ownWords));
     const list = el("ul", "word-list");
     for (const word of words.slice(0, 12)) {
       const item = el("li", "word-list__item");
@@ -68,7 +73,7 @@ export function renderResult({ user, session, onHome, onRecalibrate }) {
     }
     vocab.append(list);
     vocab.append(
-      el("p", "muted", "Словник уже збережено — повторимо ці слова в уроках.")
+      el("p", "muted", t.saved)
     );
     screen.append(vocab);
   }
@@ -76,22 +81,22 @@ export function renderResult({ user, session, onHome, onRecalibrate }) {
   if (!room.is_full) {
     const inviteCard = el("section", "card card--flat");
     inviteCard.append(
-      el("h2", "", "Запроси партнера"),
+      el("h2", "", common.invite),
       el(
         "p",
         "muted",
-        "Калібрування можна пройти соло. Для спільних уроків і місій потрібен партнер."
+        t.invite
       )
     );
     const invite = el("div", "invite");
     invite.append(el("code", "invite__code", room.invite_code || "—"));
-    const copyBtn = el("button", "btn btn--ghost", "Скопіювати код");
+    const copyBtn = el("button", "btn btn--ghost", common.copy);
     copyBtn.type = "button";
     copyBtn.addEventListener("click", async () => {
       const ok = await copyText(room.invite_code || "");
-      copyBtn.textContent = ok ? "Скопійовано ✓" : "Не вдалося";
+      copyBtn.textContent = ok ? common.copied : common.copyFailed;
       setTimeout(() => {
-        copyBtn.textContent = "Скопіювати код";
+        copyBtn.textContent = common.copy;
       }, 1800);
     });
     invite.append(copyBtn);
@@ -99,14 +104,14 @@ export function renderResult({ user, session, onHome, onRecalibrate }) {
     screen.append(inviteCard);
   }
 
-  const homeBtn = el("button", "btn btn--primary btn--wide", "На головну");
+  const homeBtn = el("button", "btn btn--primary btn--wide", common.home);
   homeBtn.type = "button";
   homeBtn.addEventListener("click", onHome);
 
   const againBtn = el(
     "button",
     "btn btn--quiet btn--wide",
-    "Пройти калібрування ще раз"
+    common.recalibrate
   );
   againBtn.type = "button";
   againBtn.addEventListener("click", onRecalibrate);

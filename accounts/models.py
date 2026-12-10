@@ -36,7 +36,7 @@ class User(AbstractUser):
     explanation_lang = models.CharField(
         max_length=5,
         choices=ExplanationLang.choices,
-        default=ExplanationLang.UK,
+        default=ExplanationLang.EN,
     )
     script_literacy = models.CharField(
         max_length=10,
