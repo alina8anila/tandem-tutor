@@ -8,18 +8,24 @@
 
 ## Статус
 
-**Етап 1 — акаунти, JWT і кімната пари.** Готово:
+**Етап 2 — онбординг, калібрування й словник.** Готово:
 
-- Django-проєкт `config`, застосунки `accounts` і `tutor`;
+- анкета з одного питання (`script_literacy`) + мова пояснень;
+- калібрувальна сесія з 3 кроків у БД: можна закрити застосунок і повернутися;
+- Gemini генерує 2 фрази для кроку 2 і фінально оцінює відповіді (2 виклики);
+- рівень клемпиться до `A0.0–B1.0`, слова з відповідей потрапляють у `Vocabulary`;
+- повторне калібрування з головної або екрана результату;
+- SPA-екрани: анкета → калібрування → результат → головна;
+- фолбеки: статичний банк фраз, локальний профіль `A0.0` без ШІ, retry при збої.
+
+Раніше, **Етап 1 — акаунти, JWT і кімната пари**:
+
 - кастомний `User` (`AUTH_USER_MODEL`) і модель `Room`;
 - реєстрація за username з опційним інвайт-кодом, вхід, refresh, logout
   (SimpleJWT, access 15 хв, refresh 30 днів, ротація + blacklist);
-- `GET /api/v1/me/` — bootstrap профілю, кімнати й партнера;
 - кімната пари: `GET /api/v1/room/`, `POST /api/v1/room/rotate-invite/`;
-- мінімальний SPA-UI: екран входу/реєстрації та головна-заглушка;
 - `GET /api/v1/health/` з перевіркою БД;
-- PWA-shell: `manifest.webmanifest`, `sw.js`, `offline.html`, іконки;
-- тести бекенду (реєстрація, JWT-цикл, кімната, інвайт).
+- PWA-shell: `manifest.webmanifest`, `sw.js`, `offline.html`, іконки.
 
 Правила кімнати: перший користувач створює кімнату без інвайту; наступні
 приєднуються лише за кодом, і сервер сам визначає їхню мову навчання.
@@ -85,11 +91,25 @@ make icons           # перегенерувати PNG-іконки
 ```text
 config/      # налаштування, urls, wsgi/asgi
 accounts/    # кастомний User, auth API (serializers, views, urls)
-tutor/       # Room, health/PWA, views/ (core, room)
+tutor/       # Room, CalibrationSession, Vocabulary, health/PWA
+tutor/services/  # level + calibration state machine
+tutor/services/ai/  # Gemini client, prompts, schemas, mock
 templates/   # index.html (SPA shell)
 static/      # css, js (api, screens), sw.js, manifest, offline.html, icons
 scripts/     # генерація іконок
 ```
+
+## AI
+
+- `AI_ENABLED=0` або `AI_MOCK=1` — усе працює детерміновано, без мережі
+  (так ганяються тести).
+- `AI_ENABLED=1` + `AI_MOCK=0` + `GEMINI_API_KEY` — реальні виклики Gemini.
+- `GEMINI_MODEL=gemini-3.5-flash` — уроки; `GEMINI_MODEL_LIGHT=gemini-3.5-flash-lite`
+  — калібрування й короткі задачі.
+- Для легких задач клієнт пробує `thinking_budget=0`; якщо модель його не
+  підтримує (`400 INVALID_ARGUMENT`), автоматично повторює без нього.
+- 2 ретраї з backoff на `429/5xx`, таймаут 90 с. Помилка оцінки → `502`
+  `{"code":"ai_failed"}` і кнопка повтору в UI (відповіді не втрачаються).
 
 ## Корисні ендпоінти
 
@@ -103,8 +123,15 @@ Auth (усі під `/api/v1/auth/`):
 Дані:
 
 - `GET /api/v1/me/` — профіль, кімната, партнер, `next_screen`;
+- `PATCH /api/v1/me/` — `display_name`, `explanation_lang`, `script_literacy`;
 - `GET /api/v1/room/` — кімната й учасники;
 - `POST /api/v1/room/rotate-invite/` — новий код, поки кімната не повна;
+- `POST /api/v1/onboarding/survey/` — `{script_literacy, explanation_lang?}`;
+- `POST /api/v1/calibration/start/` — створити або відновити активну сесію;
+- `GET /api/v1/calibration/{id}/` — стан сесії (для resume);
+- `POST /api/v1/calibration/{id}/answer/` — `{answers: [...]}` → наступний крок
+  або фінальний профіль (на 3-му кроці);
+- `POST /api/v1/calibration/{id}/restart/` — почати сесію заново;
 - `GET /api/v1/health/` — стан сервера й БД;
 - `/admin/` — адмінка (шлях задається `ADMIN_URL`);
 - `/sw.js`, `/manifest.webmanifest`, `/offline.html` — PWA-файли в корені,
@@ -112,9 +139,8 @@ Auth (усі під `/api/v1/auth/`):
 
 ## Подальші кроки
 
-1. **Етап 2** — анкета й калібрувальний чат.
-2. **Етап 3** — генерація уроку та вправи.
-3. **Етап 4** — синхронізація, місія, тема переможця.
-4. **Етап 5** — словник, SRS, SOS, `LessonRequest`.
-5. **Етап 6** — деплой на Render + Neon, PWA на телефонах.
-6. **Етап 7** — поліш.
+1. **Етап 3** — генерація уроку та вправи.
+2. **Етап 4** — синхронізація, місія, тема переможця.
+3. **Етап 5** — словник, SRS, SOS, `LessonRequest`.
+4. **Етап 6** — деплой на Render + Neon, PWA на телефонах.
+5. **Етап 7** — поліш.

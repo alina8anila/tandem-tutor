@@ -1,10 +1,14 @@
 /* Tandem Tutor — bootstrap SPA.
- * Визначає, який екран показати: auth або home (заглушка Етапу 1).
+ * Після відновлення сесії показує потрібний екран за `next_screen`:
+ * survey → calibration → home.
  */
 
 import { auth } from "./api.js";
 import { renderAuth } from "./screens/auth.js";
+import { renderCalibration } from "./screens/calibration.js";
 import { renderHome } from "./screens/home.js";
+import { renderResult } from "./screens/result.js";
+import { renderSurvey } from "./screens/survey.js";
 
 const root = document.getElementById("app-root");
 const statusEl = document.getElementById("server-status");
@@ -30,12 +34,62 @@ function showBoot() {
   show(node);
 }
 
-function showAuth() {
-  show(renderAuth({ onSuccess: showHome }));
+function showSurvey(user) {
+  show(
+    renderSurvey({
+      user,
+      onDone: (updated) => route(updated),
+    })
+  );
+}
+
+function showCalibration(user) {
+  show(
+    renderCalibration({
+      onComplete: ({ user: updated, session }) => {
+        showResult(updated || user, session);
+      },
+    })
+  );
+}
+
+function showResult(user, session) {
+  show(
+    renderResult({
+      user,
+      session,
+      onHome: () => showHome(user),
+      onRecalibrate: () => showCalibration(user),
+    })
+  );
 }
 
 function showHome(user) {
-  show(renderHome({ user, onLogout: showAuth }));
+  show(
+    renderHome({
+      user,
+      onLogout: showAuth,
+      onRecalibrate: () => showCalibration(user),
+    })
+  );
+}
+
+function route(user) {
+  if (!user) {
+    showAuth();
+    return;
+  }
+  if (user.next_screen === "survey") {
+    showSurvey(user);
+  } else if (user.next_screen === "calibration") {
+    showCalibration(user);
+  } else {
+    showHome(user);
+  }
+}
+
+function showAuth() {
+  show(renderAuth({ onSuccess: route }));
 }
 
 async function checkHealth() {
@@ -73,7 +127,7 @@ async function boot() {
   showBoot();
 
   const me = await auth.restore();
-  if (me) showHome(me);
+  if (me) route(me);
   else showAuth();
 }
 

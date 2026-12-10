@@ -11,4 +11,21 @@ urlpatterns = [
     path("auth/", include("accounts.urls")),
     path("room/", views.RoomView.as_view(), name="room"),
     path("room/rotate-invite/", views.RotateInviteView.as_view(), name="rotate-invite"),
+    path("onboarding/survey/", views.SurveyView.as_view(), name="survey"),
+    path("calibration/start/", views.CalibrationStartView.as_view(), name="calibration-start"),
+    path(
+        "calibration/<uuid:session_id>/",
+        views.CalibrationDetailView.as_view(),
+        name="calibration-detail",
+    ),
+    path(
+        "calibration/<uuid:session_id>/answer/",
+        views.CalibrationAnswerView.as_view(),
+        name="calibration-answer",
+    ),
+    path(
+        "calibration/<uuid:session_id>/restart/",
+        views.CalibrationRestartView.as_view(),
+        name="calibration-restart",
+    ),
 ]

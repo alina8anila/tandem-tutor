@@ -21,8 +21,8 @@ env = environ.Env(
     AI_MOCK=(bool, True),
     AI_ENABLED=(bool, False),
     GEMINI_API_KEY=(str, ""),
-    GEMINI_MODEL=(str, "gemini-2.5-flash"),
-    GEMINI_MODEL_LIGHT=(str, "gemini-2.5-flash"),
+    GEMINI_MODEL=(str, "gemini-3.5-flash"),
+    GEMINI_MODEL_LIGHT=(str, "gemini-3.5-flash-lite"),
 )
 environ.Env.read_env(BASE_DIR / ".env")
 

@@ -159,6 +159,36 @@ export const auth = {
   },
 };
 
+/** Анкета онбордингу (один крок, без ШІ). */
+export const onboarding = {
+  submitSurvey(fields) {
+    return request("/onboarding/survey/", { method: "POST", body: fields });
+  },
+};
+
+/** Калібрувальний діалог (3 кроки, сесія живе на сервері). */
+export const calibration = {
+  start() {
+    return request("/calibration/start/", { method: "POST" });
+  },
+
+  get(id) {
+    return request(`/calibration/${id}/`);
+  },
+
+  /** answers — масив рядків; довжина залежить від кроку. */
+  answer(id, answers) {
+    return request(`/calibration/${id}/answer/`, {
+      method: "POST",
+      body: { answers },
+    });
+  },
+
+  restart(id) {
+    return request(`/calibration/${id}/restart/`, { method: "POST" });
+  },
+};
+
 /** Витягує людське повідомлення з помилки DRF. */
 export function errorMessage(error) {
   if (!error || error.status === 0) return "Немає зв'язку з сервером";

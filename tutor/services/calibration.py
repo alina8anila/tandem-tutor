@@ -1,0 +1,381 @@
+"""Стан-машина калібрування: сесія, кроки, збереження профілю."""
+
+import logging
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from tutor.models import CalibrationSession, Vocabulary, normalize_word
+from tutor.services.ai import client as ai_client
+from tutor.services.ai import calibration as ai_calibration
+from tutor.services.ai.phrases import (
+    INTRO,
+    LOCAL_FOCUS,
+    LOCAL_NOTES,
+    LOCAL_TOPIC,
+    STEP_PROMPTS,
+    fallback_phrases,
+    step3_source,
+)
+from tutor.services.level import MAX_CALIBRATION_LEVEL, clamp_level
+
+logger = logging.getLogger(__name__)
+
+PROMPT_VERSION = "cal-v1"
+TOTAL_STEPS = 3
+MAX_ANSWER_LENGTH = 2000
+MAX_KNOWN_WORDS = 50
+
+
+class CalibrationError(Exception):
+    def __init__(self, detail: str, status: int = 400):
+        super().__init__(detail)
+        self.detail = detail
+        self.status = status
+
+
+# --- Сесія -------------------------------------------------------------------
+
+
+def start_session(user) -> tuple[CalibrationSession, bool]:
+    if not user.survey_completed_at:
+        raise CalibrationError("Спочатку заповни анкету")
+
+    active = (
+        CalibrationSession.objects.filter(
+            user=user, status=CalibrationSession.Status.IN_PROGRESS
+        )
+        .select_related("user")
+        .first()
+    )
+    if active:
+        return active, False
+
+    try:
+        with transaction.atomic():
+            session = CalibrationSession.objects.create(
+                user=user, prompt_version=PROMPT_VERSION
+            )
+        return session, True
+    except IntegrityError:
+        # Паралельний запит уже створив активну сесію.
+        session = CalibrationSession.objects.get(
+            user=user, status=CalibrationSession.Status.IN_PROGRESS
+        )
+        return session, False
+
+
+def get_session(user, session_id) -> CalibrationSession:
+    session = (
+        CalibrationSession.objects.filter(id=session_id, user=user)
+        .select_related("user")
+        .first()
+    )
+    if session is None:
+        raise CalibrationError("Сесію не знайдено", status=404)
+    return session
+
+
+def restart_session(session: CalibrationSession) -> CalibrationSession:
+    if session.status == CalibrationSession.Status.COMPLETED:
+        raise CalibrationError("Сесія вже завершена — почни нове калібрування")
+    session.status = CalibrationSession.Status.IN_PROGRESS
+    session.step = 1
+    session.answers = []
+    session.questions = []
+    session.result = None
+    session.completed_at = None
+    session.ai_model = ""
+    session.save(
+        update_fields=[
+            "status",
+            "step",
+            "answers",
+            "questions",
+            "result",
+            "completed_at",
+            "ai_model",
+        ]
+    )
+    return session
+
+
+# --- Кроки -------------------------------------------------------------------
+
+
+def _answers_by_step(session: CalibrationSession) -> dict[int, list[str]]:
+    result: dict[int, list[str]] = {}
+    for entry in session.answers or []:
+        try:
+            step = int(entry.get("step"))
+        except (TypeError, ValueError):
+            continue
+        result[step] = [str(item or "") for item in entry.get("answers") or []]
+    return result
+
+
+def _append_question(session: CalibrationSession, entries: list[dict]) -> None:
+    step = entries[0]["step"] if entries else None
+    session.questions = [
+        item for item in (session.questions or []) if item.get("step") != step
+    ] + entries
+
+
+def _prepare_step2(session: CalibrationSession) -> None:
+    answers = _answers_by_step(session)
+    known_text = "\n".join(text for text in answers.get(1, []) if text.strip())
+
+    if not known_text.strip():
+        # Нічого не назвав — не палимо AI-виклик, беремо статичний банк.
+        phrases, model = fallback_phrases(session.user.target_lang), ""
+    else:
+        phrases, model = ai_calibration.generate_phrases(
+            target_lang=session.user.target_lang,
+            native_lang=session.user.native_lang,
+            explanation_lang=session.user.explanation_lang,
+            script_literacy=session.user.script_literacy,
+            known_text=known_text,
+        )
+        if model:
+            session.ai_model = model
+
+    _append_question(
+        session,
+        [{"step": 2, **phrase} for phrase in phrases],
+    )
+
+
+def _prepare_step3(session: CalibrationSession) -> None:
+    source = step3_source(session.user.target_lang)
+    _append_question(
+        session,
+        [
+            {
+                "step": 3,
+                "text": source.get("text", ""),
+                "translation": source.get("translation", ""),
+            }
+        ],
+    )
+
+
+def submit_answers(session: CalibrationSession, answers: list) -> CalibrationSession:
+    if session.status != CalibrationSession.Status.IN_PROGRESS:
+        raise CalibrationError("Сесія вже завершена")
+
+    step = session.step
+    expected = STEP_PROMPTS.get(step, {}).get("fields", 1)
+    if not isinstance(answers, list) or len(answers) != expected:
+        raise CalibrationError(f"Потрібно відповідей: {expected}")
+
+    cleaned = []
+    for raw in answers:
+        text = str(raw or "").strip()
+        if len(text) > MAX_ANSWER_LENGTH:
+            raise CalibrationError(
+                f"Відповідь задовга (максимум {MAX_ANSWER_LENGTH} символів)"
+            )
+        cleaned.append(text)
+
+    session.answers = [
+        entry for entry in (session.answers or []) if entry.get("step") != step
+    ] + [{"step": step, "answers": cleaned}]
+    session.answers.sort(key=lambda entry: entry.get("step", 0))
+
+    if step < TOTAL_STEPS:
+        session.step = step + 1
+        if session.step == 2:
+            _prepare_step2(session)
+        elif session.step == 3:
+            _prepare_step3(session)
+        session.save(update_fields=["answers", "step", "questions", "ai_model"])
+        return session
+
+    _complete(session)
+    return session
+
+
+def _local_result() -> dict:
+    return {
+        "cefr_level": "A0.0",
+        "known_words": [],
+        "starting_focus": LOCAL_FOCUS,
+        "recommended_topic": LOCAL_TOPIC,
+        "placement_notes": LOCAL_NOTES,
+    }
+
+
+def _normalize_result(raw: dict) -> dict:
+    words = []
+    seen = set()
+    for item in raw.get("known_words") or []:
+        if not isinstance(item, dict):
+            continue
+        word_target = str(item.get("word_target") or "").strip()[:200]
+        key = normalize_word(word_target)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        words.append(
+            {
+                "word_target": word_target,
+                "word_native": str(item.get("word_native") or "").strip()[:200],
+                "transliteration": str(item.get("transliteration") or "").strip()[:200],
+            }
+        )
+        if len(words) == MAX_KNOWN_WORDS:
+            break
+
+    return {
+        "cefr_level": clamp_level(
+            str(raw.get("cefr_level") or ""), maximum=MAX_CALIBRATION_LEVEL
+        ),
+        "known_words": words,
+        "starting_focus": str(raw.get("starting_focus") or "").strip() or LOCAL_FOCUS,
+        "recommended_topic": str(raw.get("recommended_topic") or "").strip()
+        or LOCAL_TOPIC,
+        "placement_notes": str(raw.get("placement_notes") or "").strip(),
+    }
+
+
+def _upsert_known_word(user, word: dict) -> None:
+    key = normalize_word(word["word_target"])
+    if not key:
+        return
+    existing = Vocabulary.objects.filter(user=user, word_key=key).first()
+    if existing is None:
+        Vocabulary.objects.create(
+            user=user,
+            word_target=word["word_target"],
+            word_native=word["word_native"],
+            transliteration=word["transliteration"],
+            status=Vocabulary.Status.KNOWN,
+            source=Vocabulary.Source.CALIBRATION,
+        )
+        return
+    # Не перезаписуємо активні/засвоєні слова — лише доповнюємо порожні поля.
+    if existing.status == Vocabulary.Status.KNOWN:
+        changed = []
+        if not existing.word_native and word["word_native"]:
+            existing.word_native = word["word_native"]
+            changed.append("word_native")
+        if not existing.transliteration and word["transliteration"]:
+            existing.transliteration = word["transliteration"]
+            changed.append("transliteration")
+        if changed:
+            existing.save(update_fields=changed)
+
+
+@transaction.atomic
+def _persist_result(session: CalibrationSession, result: dict, ai_model: str) -> None:
+    user = session.user
+    now = timezone.now()
+
+    user.cefr_level = result["cefr_level"]
+    user.starting_focus = result["starting_focus"]
+    user.recommended_topic = result["recommended_topic"]
+    user.is_calibrated = True
+    user.level_updated_at = now
+    user.save(
+        update_fields=[
+            "cefr_level",
+            "starting_focus",
+            "recommended_topic",
+            "is_calibrated",
+            "level_updated_at",
+        ]
+    )
+
+    for word in result["known_words"]:
+        _upsert_known_word(user, word)
+
+    session.status = CalibrationSession.Status.COMPLETED
+    session.result = result
+    session.completed_at = now
+    if ai_model:
+        session.ai_model = ai_model
+    session.save(
+        update_fields=["status", "result", "completed_at", "ai_model"],
+    )
+
+
+def _complete(session: CalibrationSession) -> None:
+    answers = _answers_by_step(session)
+    has_answers = any(
+        text.strip() for step_answers in answers.values() for text in step_answers
+    )
+    phrases = [
+        item for item in (session.questions or []) if item.get("step") == 2
+    ]
+    source = next(
+        (item for item in (session.questions or []) if item.get("step") == 3), None
+    )
+
+    if not has_answers:
+        _persist_result(session, _local_result(), ai_model="")
+        return
+
+    try:
+        raw, model = ai_calibration.evaluate(
+            answers_by_step=answers,
+            phrases=phrases,
+            source=source,
+            target_lang=session.user.target_lang,
+            native_lang=session.user.native_lang,
+            explanation_lang=session.user.explanation_lang,
+            script_literacy=session.user.script_literacy,
+        )
+    except ai_client.AIError:
+        logger.warning("Calibration evaluation failed for session %s", session.id)
+        session.status = CalibrationSession.Status.FAILED
+        session.save(update_fields=["status"])
+        raise
+
+    _persist_result(session, _normalize_result(raw), ai_model=model)
+
+
+# --- Серіалізація для клієнта ------------------------------------------------
+
+
+def session_payload(session: CalibrationSession) -> dict:
+    in_progress = session.status == CalibrationSession.Status.IN_PROGRESS
+    step = session.step if in_progress else None
+
+    phrases = []
+    source = None
+    if step == 2:
+        phrases = [
+            {
+                "text": item.get("text", ""),
+                "translation": item.get("translation", ""),
+                "transliteration": item.get("transliteration", ""),
+            }
+            for item in (session.questions or [])
+            if item.get("step") == 2
+        ]
+    elif step == 3:
+        entry = next(
+            (item for item in (session.questions or []) if item.get("step") == 3),
+            None,
+        )
+        if entry:
+            source = {
+                "text": entry.get("text", ""),
+                "hint": entry.get("translation", ""),
+            }
+
+    prompt = None
+    if in_progress:
+        prompt = dict(STEP_PROMPTS.get(session.step, {}))
+
+    return {
+        "id": str(session.id),
+        "status": session.status,
+        "step": session.step,
+        "progress": {"current": session.step, "total": TOTAL_STEPS},
+        "intro": INTRO,
+        "prompt": prompt,
+        "phrases": phrases,
+        "source": source,
+        "result": session.result,
+    }

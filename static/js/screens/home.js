@@ -1,6 +1,7 @@
 /* Головний екран (заглушка Етапу 1): профіль, кімната, інвайт. */
 
 import { auth, request } from "../api.js";
+import { copyText } from "../clipboard.js";
 import { langName, levelLabel } from "../labels.js";
 
 function el(tag, className, text) {
@@ -10,31 +11,7 @@ function el(tag, className, text) {
   return node;
 }
 
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Фолбек для браузерів/контекстів без Clipboard API.
-    const field = document.createElement("textarea");
-    field.value = text;
-    field.setAttribute("readonly", "");
-    field.style.position = "fixed";
-    field.style.opacity = "0";
-    document.body.append(field);
-    field.select();
-    let ok = false;
-    try {
-      ok = document.execCommand("copy");
-    } catch {
-      ok = false;
-    }
-    field.remove();
-    return ok;
-  }
-}
-
-export function renderHome({ user, onLogout }) {
+export function renderHome({ user, onLogout, onRecalibrate }) {
   const room = user.room || {};
   const partner = user.partner;
   const displayName = user.display_name || user.username;
@@ -138,16 +115,32 @@ export function renderHome({ user, onLogout }) {
 
   // Наступні кроки
   const next = el("section", "card card--flat");
-  next.append(el("h2", "", "Далі"));
-  next.append(
-    el(
-      "p",
-      "muted",
-      user.next_screen === "home"
-        ? "Профіль готовий — можна починати уроки."
-        : "Анкета та калібрування рівня з'являться на наступному етапі."
-    )
-  );
+  next.append(el("h2", "", "Калібрування"));
+  if (user.is_calibrated) {
+    if (user.starting_focus) {
+      next.append(el("p", "muted", `Стартовий фокус: ${user.starting_focus}`));
+    }
+    if (user.recommended_topic) {
+      next.append(el("p", "muted", `Рекомендована тема: ${user.recommended_topic}`));
+    }
+    next.append(
+      el(
+        "p",
+        "muted",
+        "Рівень можна оновити будь-коли — історія уроків і словник збережуться."
+      )
+    );
+    const again = el("button", "btn btn--quiet btn--wide", "Пройти калібрування ще раз");
+    again.type = "button";
+    again.addEventListener("click", onRecalibrate);
+    next.append(again);
+  } else {
+    next.append(el("p", "muted", "Калібрування ще не завершене."));
+    const resume = el("button", "btn btn--primary btn--wide", "Продовжити");
+    resume.type = "button";
+    resume.addEventListener("click", onRecalibrate);
+    next.append(resume);
+  }
   screen.append(next);
 
   const logoutBtn = el("button", "btn btn--quiet btn--wide", "Вийти");

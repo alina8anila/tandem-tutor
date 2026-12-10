@@ -5,7 +5,6 @@ from tutor.models import Room
 
 User = get_user_model()
 
-
 class RoomMemberSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
@@ -30,3 +29,18 @@ class RoomSerializer(serializers.ModelSerializer):
             "created_at",
         )
         read_only_fields = fields
+
+
+class SurveySerializer(serializers.Serializer):
+    script_literacy = serializers.ChoiceField(choices=User.ScriptLiteracy.choices)
+    explanation_lang = serializers.ChoiceField(
+        choices=User.ExplanationLang.choices, required=False
+    )
+
+
+class CalibrationAnswerSerializer(serializers.Serializer):
+    answers = serializers.ListField(
+        child=serializers.CharField(max_length=2000, allow_blank=True),
+        allow_empty=False,
+        max_length=2,
+    )

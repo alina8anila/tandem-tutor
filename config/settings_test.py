@@ -15,3 +15,7 @@ if _unpooled:
 
 # У тестах не хочемо накопичувати лічильники throttle між кейсами.
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}
+
+# Жодних мережевих викликів Gemini у тестах: тільки детермінований мок.
+AI_MOCK = True
+AI_ENABLED = True

@@ -1,4 +1,11 @@
 from tutor.views.core import health, manifest, offline, service_worker
+from tutor.views.onboarding import (
+    CalibrationAnswerView,
+    CalibrationDetailView,
+    CalibrationRestartView,
+    CalibrationStartView,
+    SurveyView,
+)
 from tutor.views.room import RoomView, RotateInviteView
 
 __all__ = [
@@ -8,4 +15,9 @@ __all__ = [
     "service_worker",
     "RoomView",
     "RotateInviteView",
+    "SurveyView",
+    "CalibrationStartView",
+    "CalibrationDetailView",
+    "CalibrationAnswerView",
+    "CalibrationRestartView",
 ]
