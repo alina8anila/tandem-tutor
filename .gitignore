@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Django
+db.sqlite3
+db.sqlite3-journal
+staticfiles/
+media/
+*.log
+
+# Env / секрети
+.env
+.env.*
+!.env.example
+.neon
+
+# Тести / інструменти
+.pytest_cache/
+.coverage
+htmlcov/
+
+# macOS / редактори
+.DS_Store
+.idea/
+.vscode/
+.neon

@@ -1,0 +1,9 @@
+Django~=5.2.20
+djangorestframework~=3.18
+djangorestframework-simplejwt~=5.5
+django-cors-headers~=4.9
+django-environ~=0.14
+psycopg[binary]~=3.3
+whitenoise~=6.12
+gunicorn~=27.0
+google-genai~=3.9

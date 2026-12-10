@@ -1,0 +1,45 @@
+from pathlib import Path
+
+from django.conf import settings
+from django.db import connection
+from django.http import FileResponse
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+
+STATIC_DIR = Path(settings.BASE_DIR) / "static"
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def health(request):
+    """Health-check для Render і локальної перевірки каркаса."""
+    db_ok = True
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception:  # noqa: BLE001 - health не має падати
+        db_ok = False
+
+    payload = {"status": "ok" if db_ok else "degraded", "db": "ok" if db_ok else "error"}
+    code = status.HTTP_200_OK if db_ok else status.HTTP_503_SERVICE_UNAVAILABLE
+    return Response(payload, status=code)
+
+
+def _static_file(filename: str, content_type: str):
+    path = STATIC_DIR / filename
+    return FileResponse(open(path, "rb"), content_type=content_type)
+
+
+def service_worker(request):
+    return _static_file("sw.js", "application/javascript")
+
+
+def manifest(request):
+    return _static_file("manifest.webmanifest", "application/manifest+json")
+
+
+def offline(request):
+    return _static_file("offline.html", "text/html; charset=utf-8")

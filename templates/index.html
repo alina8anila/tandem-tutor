@@ -1,0 +1,71 @@
+{% load static %}<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Tandem Tutor</title>
+  <meta name="description" content="Вчимо мови одне одного — разом.">
+  <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="{% static 'icons/favicon-32.png' %}" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="{% static 'icons/apple-touch-icon-180.png' %}">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Tandem">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="app__header">
+      <span class="brand">
+        <span class="brand__mark" aria-hidden="true"></span>
+        Tandem Tutor
+      </span>
+      <span id="server-status" class="status status--pending" role="status" aria-live="polite">перевіряю…</span>
+    </header>
+
+    <main class="app__main">
+      <section class="hero">
+        <h1>Вчимо мови<br>одне одного</h1>
+        <p class="hero__lead">
+          Каркас застосунку вже працює. Далі — акаунти, кімната пари й перший урок.
+        </p>
+        <ul class="checklist">
+          <li>Django + DRF + JWT</li>
+          <li>Кастомний користувач і кімната</li>
+          <li>PWA-shell і офлайн-заглушка</li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Стан системи</h2>
+        <dl class="facts">
+          <div class="facts__row">
+            <dt>API</dt>
+            <dd><code>/api/v1/health/</code></dd>
+          </div>
+          <div class="facts__row">
+            <dt>База даних</dt>
+            <dd id="db-status">—</dd>
+          </div>
+          <div class="facts__row">
+            <dt>Етап</dt>
+            <dd>0 — локальний каркас</dd>
+          </div>
+        </dl>
+      </section>
+    </main>
+
+    <nav class="tabbar" aria-label="Основна навігація">
+      <span class="tabbar__item tabbar__item--active">Головна</span>
+      <span class="tabbar__item tabbar__item--disabled">Урок</span>
+      <span class="tabbar__item tabbar__item--disabled">Словник</span>
+      <span class="tabbar__item tabbar__item--disabled">SOS</span>
+      <span class="tabbar__item tabbar__item--disabled">Профіль</span>
+    </nav>
+  </div>
+
+  <script src="{% static 'js/app.js' %}" defer></script>
+</body>
+</html>

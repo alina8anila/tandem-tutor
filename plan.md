@@ -524,6 +524,7 @@ JWT: access 15 хв, refresh 30 днів, `ROTATE_REFRESH_TOKENS=True`, `BLACKLI
 - Service worker: precache app shell (HTML, CSS, JS, шрифти, іконки, `offline.html`); static — stale-while-revalidate; API GET — network-first з таймаутом і кешем для `current`/`vocabulary`; мутації — network-only. Оновлення SW → тост «Доступна нова версія» → reload.
 - iOS: `beforeinstallprompt` не існує — окремий екран-інструкція «Поділитися → На початковий екран». Android: своя кнопка «Встановити».
 - Push-нагадувань немає (свідомо, MVP): усі статуси — тільки в застосунку + share-кнопка «Нагадати партнеру».
+- **Порядок перевірки:** CSS і розмітку пишемо mobile-first від початку, але встановлення на телефон, standalone-режим, safe-area й офлайн перевіряємо **після деплою (Етап 6–7)**. На ранніх етапах достатньо десктопного браузера та мобільного емулятора в DevTools.
 - `viewport-fit=cover`, висота через `dvh` (не `100vh`), `env(safe-area-inset-*)`, тап-таргети ≥ 44 px.
 - `theme-color` для світлої/темної теми; темна тема через `prefers-color-scheme` (і ручний перемикач).
 - Шрифт Noto Sans Georgian (woff2, 400/700) — локально, `font-display: swap`, закешований.
@@ -541,7 +542,7 @@ JWT: access 15 хв, refresh 30 днів, `ROTATE_REFRESH_TOKENS=True`, `BLACKLI
 ## 8. Структура проєкту
 
 ```text
-tandem-tutor/
+LL/                               # корінь репозиторію
 ├── config/                       # settings.py, urls.py, wsgi.py, asgi.py
 ├── accounts/                     # кастомний User
 │   ├── models.py
@@ -570,11 +571,14 @@ tandem-tutor/
 │   ├── offline.html
 │   ├── icons/
 │   └── fonts/
+├── scripts/
+│   └── generate_icons.py         # PNG-іконки без сторонніх бібліотек
 ├── manage.py
+├── pytest.ini
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── .env.example
-├── render.yaml
+├── render.yaml                   # Етап 6
 ├── Makefile
 ├── .gitignore
 └── README.md
@@ -583,6 +587,8 @@ tandem-tutor/
 Один деплой: Django роздає і API, і SPA. CORS не потрібен у проді (лишаємо тільки для локальної розробки).
 
 ## 9. Деплой: Render + Neon
+
+> **Коли деплоїмо:** свідомо відкладено до **Етапу 6** (див. 12). До того все розробляється й перевіряється локально. Локальна БД — **Neon Postgres** (проєкт прив'язаний через Neon CLI, `DATABASE_URL` у `.env`), щоб partial unique index і поведінка БД збігалися. PWA на реальному телефоні теж перевіряємо лише після деплою (HTTPS) — це прийнятний ризик для проєкту на двох людей. На Етапі 6 створюємо окрему прод-гілку Neon, щоб не змішувати її з локальною розробкою.
 
 - **Web service:** Python, build `pip install -r requirements.txt && python manage.py collectstatic --noinput`, start `python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120`.
 - **DB:** Neon Postgres, `DATABASE_URL` з `?sslmode=require`; `CONN_MAX_AGE=0` (pooler Neon), `OPTIONS={"sslmode": "require"}`.
@@ -628,9 +634,9 @@ tandem-tutor/
 
 ## 12. Дорожня карта
 
-**Етап 0 — скелет (1–2 дні).** Репозиторій, env, кастомний `User`, health-check, деплой «hello world» на Render + Neon, PWA-shell, який уже встановлюється (manifest, іконки, SW, offline.html), `AI_MOCK`.
+**Етап 0 — локальний скелет (1–2 дні).** Репозиторій, venv, env, кастомний `User`, `Room`, health-check, міграції на dev-гілці Neon, SPA catch-all, PWA-shell (manifest, іконки, SW, offline.html) — файли створюємо, але **на телефоні не тестуємо**. `AI_MOCK`. *Готово, коли `runserver` працює локально, `/api/v1/health/` показує OK + БД, `migrate` чистий, суперюзер в адмінці.*
 
-**Етап 1 — акаунти й кімната.** Реєстрація/логін/JWT/refresh/logout, створення кімнати та інвайт, bootstrap `/me/`, адмінка, базові тести. *Готово, коли двоє можуть зареєструватися в одну кімнату з телефона.*
+**Етап 1 — акаунти й кімната.** Реєстрація/логін/JWT/refresh/logout, створення кімнати та інвайт, bootstrap `/me/`, адмінка, базові тести. *Готово, коли двоє можуть зареєструватися в одну кімнату локально (два браузери/профілі).*
 
 **Етап 2 — онбординг.** Анкета (1 тап), калібрувальний чат (спочатку на моках), потім реальний Gemini, збереження `known_words`, екран результату, повторне калібрування. *Готово, коли після трьох кроків є рівень, фокус і словник.*
 
@@ -640,4 +646,6 @@ tandem-tutor/
 
 **Етап 5 — словник, SRS, SOS, теми за побажанням.** Список/фільтри, повторення, розбір фраз, «додати слова», офлайн-картки, `LessonRequest` + вибір теми переможцем. *Готово, коли словник і побажання реально використовуються між уроками.*
 
-**Етап 6 — поліш.** Офлайн-синк повторень, темна тема, анімації, a11y, бекапи, README, фінальний E2E на двох телефонах. Аудіо та push — поза MVP (можна додати пізніше).
+**Етап 6 — деплой.** Render + Neon prod-гілка, env, статика, `migrate`, `check --deploy`, health, встановлення PWA на два телефони, перевірка standalone/safe-area/офлайну, холодний старт. *Готово, коли обидва користувачі щодня користуються застосунком із телефона.*
+
+**Етап 7 — поліш.** Офлайн-синк повторень, темна тема, анімації, a11y, бекапи, README, фінальний E2E. Аудіо та push — поза MVP (можна додати пізніше).
