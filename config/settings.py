@@ -162,6 +162,7 @@ REST_FRAMEWORK = {
         "anon": "20/min",
         "user": "120/min",
         "login": "5/min",
+        "register": "10/hour",
         "ai": "10/min",
     },
 }

@@ -8,14 +8,22 @@
 
 ## Статус
 
-**Етап 0 — локальний каркас.** Готово:
+**Етап 1 — акаунти, JWT і кімната пари.** Готово:
 
 - Django-проєкт `config`, застосунки `accounts` і `tutor`;
 - кастомний `User` (`AUTH_USER_MODEL`) і модель `Room`;
+- реєстрація за username з опційним інвайт-кодом, вхід, refresh, logout
+  (SimpleJWT, access 15 хв, refresh 30 днів, ротація + blacklist);
+- `GET /api/v1/me/` — bootstrap профілю, кімнати й партнера;
+- кімната пари: `GET /api/v1/room/`, `POST /api/v1/room/rotate-invite/`;
+- мінімальний SPA-UI: екран входу/реєстрації та головна-заглушка;
 - `GET /api/v1/health/` з перевіркою БД;
-- SPA catch-all на `index.html`;
 - PWA-shell: `manifest.webmanifest`, `sw.js`, `offline.html`, іконки;
-- базові тести та міграції.
+- тести бекенду (реєстрація, JWT-цикл, кімната, інвайт).
+
+Правила кімнати: перший користувач створює кімнату без інвайту; наступні
+приєднуються лише за кодом, і сервер сам визначає їхню мову навчання.
+Третій учасник отримує `400`, реєстрація без інвайту після першого — `403`.
 
 Деплой на Render і перевірка PWA на телефоні — **Етап 6** (свідомо відкладені).
 
@@ -76,15 +84,27 @@ make icons           # перегенерувати PNG-іконки
 
 ```text
 config/      # налаштування, urls, wsgi/asgi
-accounts/    # кастомний User
-tutor/       # Room (далі — уроки, словник, AI)
-templates/   # index.html (SPA)
-static/      # css, js, sw.js, manifest, offline.html, icons
+accounts/    # кастомний User, auth API (serializers, views, urls)
+tutor/       # Room, health/PWA, views/ (core, room)
+templates/   # index.html (SPA shell)
+static/      # css, js (api, screens), sw.js, manifest, offline.html, icons
 scripts/     # генерація іконок
 ```
 
 ## Корисні ендпоінти
 
+Auth (усі під `/api/v1/auth/`):
+
+- `POST register/` — реєстрація; без інвайту — лише перший користувач;
+- `POST login/` — `{access, refresh, user}` (throttle 5/хв);
+- `POST refresh/` — оновлення access (з ротацією refresh);
+- `POST logout/` — refresh у blacklist.
+
+Дані:
+
+- `GET /api/v1/me/` — профіль, кімната, партнер, `next_screen`;
+- `GET /api/v1/room/` — кімната й учасники;
+- `POST /api/v1/room/rotate-invite/` — новий код, поки кімната не повна;
 - `GET /api/v1/health/` — стан сервера й БД;
 - `/admin/` — адмінка (шлях задається `ADMIN_URL`);
 - `/sw.js`, `/manifest.webmanifest`, `/offline.html` — PWA-файли в корені,
@@ -92,10 +112,9 @@ scripts/     # генерація іконок
 
 ## Подальші кроки
 
-1. **Етап 1** — реєстрація/логін/JWT, кімната та інвайт, `GET /me/`.
-2. **Етап 2** — анкета й калібрувальний чат.
-3. **Етап 3** — генерація уроку та вправи.
-4. **Етап 4** — синхронізація, місія, тема переможця.
-5. **Етап 5** — словник, SRS, SOS, `LessonRequest`.
-6. **Етап 6** — деплой на Render + Neon, PWA на телефонах.
-7. **Етап 7** — поліш.
+1. **Етап 2** — анкета й калібрувальний чат.
+2. **Етап 3** — генерація уроку та вправи.
+3. **Етап 4** — синхронізація, місія, тема переможця.
+4. **Етап 5** — словник, SRS, SOS, `LessonRequest`.
+5. **Етап 6** — деплой на Render + Neon, PWA на телефонах.
+6. **Етап 7** — поліш.

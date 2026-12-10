@@ -12,3 +12,6 @@ _unpooled = env("DATABASE_URL_UNPOOLED", default="")
 if _unpooled:
     DATABASES = {"default": env.db_url_config(_unpooled)}
     DATABASES["default"]["CONN_MAX_AGE"] = 0
+
+# У тестах не хочемо накопичувати лічильники throttle між кейсами.
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}

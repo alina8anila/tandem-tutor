@@ -36,6 +36,18 @@ class Room(models.Model):
     def is_full(self) -> bool:
         return self.members.count() >= 2
 
+    def rotate_invite(self) -> str:
+        """Новий інвайт-код, поки кімната не заповнена."""
+        for _ in range(20):
+            code = generate_invite_code()
+            if not Room.objects.filter(invite_code=code).exists():
+                self.invite_code = code
+                self.save(update_fields=["invite_code"])
+                return code
+        raise RuntimeError(  # pragma: no cover
+            "Не вдалося згенерувати унікальний інвайт-код"
+        )
+
     def save(self, *args, **kwargs):
         if not self.invite_code:
             for _ in range(20):

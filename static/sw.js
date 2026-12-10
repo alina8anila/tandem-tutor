@@ -5,13 +5,17 @@
  *  - API: network-only (свіжість важливіша за офлайн-читання).
  */
 
-const VERSION = "tandem-v0.1.0";
+const VERSION = "tandem-v0.2.0";
 const SHELL = [
   "/",
   "/offline.html",
   "/manifest.webmanifest",
   "/static/css/app.css",
   "/static/js/app.js",
+  "/static/js/api.js",
+  "/static/js/labels.js",
+  "/static/js/screens/auth.js",
+  "/static/js/screens/home.js",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",
   "/static/icons/maskable-512.png",
