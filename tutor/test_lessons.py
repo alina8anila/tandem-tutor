@@ -98,6 +98,23 @@ class LessonGenerationTests(LessonAPITestCase):
         assert response.status_code == 400
         assert "калібрування" in response.data["detail"].lower()
 
+    def test_calibration_focus_is_only_sent_for_the_first_lesson(self):
+        user = make_user()
+        user.starting_focus = "Абетка й перші вітання"
+        user.recommended_topic = "Знайомство"
+        user.save(update_fields=["starting_focus", "recommended_topic"])
+
+        first = lesson_service._learner(user)
+        assert first["starting_focus"] == "Абетка й перші вітання"
+        assert first["recommended_topic"] == "Знайомство"
+
+        lesson = Lesson.objects.create(room=user.room, topic="Знайомство")
+        LessonParticipant.objects.create(lesson=lesson, user=user)
+
+        second = lesson_service._learner(user)
+        assert second["starting_focus"] == ""
+        assert second["recommended_topic"] == ""
+
     def test_partner_not_calibrated_blocks_pair(self):
         room, alina, giorgi = make_pair()
         giorgi.is_calibrated = False

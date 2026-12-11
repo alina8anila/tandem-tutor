@@ -220,13 +220,12 @@ export const calibration = {
     return request(`/calibration/${id}/`);
   },
 
-  /** answers — масив рядків; довжина залежить від кроку. */
-  async answer(id, answers, step, { revise = false, revision } = {}) {
+  /** answers — масив рядків; topics — окремий список для першого кроку. */
+  async answer(id, answers, step, { revise = false, revision, topics } = {}) {
     const owner = userId;
-    const result = await request(`/calibration/${id}/answer/`, {
-      method: "POST",
-      body: { answers, step, revise, revision },
-    });
+    const body = { answers, step, revise, revision };
+    if (topics) body.topics = topics;
+    const result = await request(`/calibration/${id}/answer/`, { method: "POST", body });
     if (owner === userId && result.user?.id === owner) rememberUser(result.user);
     return result;
   },

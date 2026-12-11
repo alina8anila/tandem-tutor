@@ -15,6 +15,8 @@ CALIBRATION_COPY = {
         "step": "Крок",
         "read_prompt": "Переклади речення рідною мовою.",
         "write_prompt": "Переклади подане речення мовою, яку вивчаєш.",
+        "topics_prompt": "Напиши теми, які хочеш вивчати. Можна кілька — через кому або з нового рядка.",
+        "words_prompt": "Напиши слова, фрази чи вітання, які вже знаєш мовою навчання. Можна латиницею або кирилицею.",
         "prompts": [
             "Напиши слова, фрази чи вітання, які вже знаєш мовою навчання.",
             "Переклади або вгадай зміст цих фраз.",
@@ -32,6 +34,8 @@ CALIBRATION_COPY = {
         "step": "ნაბიჯი",
         "read_prompt": "თარგმნე წინადადება შენს მშობლიურ ენაზე.",
         "write_prompt": "მოცემული წინადადება თარგმნე ენაზე, რომელსაც სწავლობ.",
+        "topics_prompt": "დაწერე თემები, რომელთა სწავლაც გინდა. შეიძლება რამდენიმე — მძიმით ან ახალი ხაზით.",
+        "words_prompt": "დაწერე სიტყვები, ფრაზები ან მისალმებები, რომლებიც შესასწავლ ენაზე უკვე იცი. შეიძლება ლათინურით ან კირილიცით.",
         "prompts": [
             "დაწერე სიტყვები, ფრაზები ან მისალმებები, რომლებიც შესასწავლ ენაზე უკვე იცი.",
             "თარგმნე ეს ფრაზები ან გამოიცანი მათი მნიშვნელობა.",
@@ -49,6 +53,8 @@ CALIBRATION_COPY = {
         "step": "Step",
         "read_prompt": "Translate the sentence into your native language.",
         "write_prompt": "Translate the sentence below into the language you’re learning.",
+        "topics_prompt": "Write the topics you want to learn. You can add several, separated by commas or line breaks.",
+        "words_prompt": "Write words, phrases or greetings you already know in the language you’re learning. Latin or Cyrillic is fine.",
         "prompts": [
             "Write any words, phrases or greetings you already know in the language you’re learning.",
             "Translate these phrases or guess what they mean.",

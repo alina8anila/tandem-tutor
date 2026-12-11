@@ -14,6 +14,9 @@ class PhraseSet(BaseModel):
 
 
 class KnownWord(BaseModel):
+    # У cal-v3 учень міг написати слово латиницею чи кирилицею —
+    # `original` повертає саме його запис, а `word_target` — оригінальне письмо.
+    original: str = Field(default="", max_length=200)
     word_target: str = Field(max_length=200)
     word_native: str = Field(default="", max_length=200)
     transliteration: str = Field(default="", max_length=200)

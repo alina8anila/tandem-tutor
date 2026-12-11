@@ -136,6 +136,8 @@ def get_lesson(user, lesson_id):
 
 
 def _learner(user) -> dict:
+    # Калібрувальні рекомендації даємо лише для найпершого уроку.
+    first_lesson = not LessonParticipant.objects.filter(user=user).exists()
     return {
         "id": str(user.pk),
         "target_lang": user.target_lang,
@@ -143,8 +145,8 @@ def _learner(user) -> dict:
         "explanation_lang": user.explanation_lang,
         "script_literacy": user.script_literacy,
         "cefr_level": user.cefr_level,
-        "starting_focus": user.starting_focus,
-        "recommended_topic": user.recommended_topic,
+        "starting_focus": user.starting_focus if first_lesson else "",
+        "recommended_topic": user.recommended_topic if first_lesson else "",
     }
 
 

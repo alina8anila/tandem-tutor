@@ -41,44 +41,70 @@ def evaluate(
     known_text: str = "",
     answers_by_step: dict,
     native_lang: str = "en",
+    known_words: list[str] | None = None,
+    transcript: list[dict] | None = None,
     **_ignored,
 ) -> dict:
-    known_words = []
-    seen = set()
     dictionary = DEMO_WORDS.get(target_lang, {})
-    for raw in _split_words(known_text):
+    recognized = []
+    seen = set()
+
+    def add_word(raw):
         key = normalize_word(raw)
-        if not key or key in seen or key not in dictionary:
-            continue
+        if not key or key in seen:
+            return
         seen.add(key)
-        native, transliteration = dictionary[key]
-        known_words.append(
+        native, transliteration = dictionary.get(key, ("", ""))
+        recognized.append(
             {
+                "original": raw,
                 "word_target": raw,
                 "word_native": native,
                 "transliteration": transliteration,
             }
         )
 
-    answered = sum(
-        1
-        for answers in answers_by_step.values()
-        for answer in answers
-        if (answer or "").strip()
-    )
-    if answered == 0:
-        level = "A0.0"
-    elif answered == 1:
-        level = "A0.1"
-    elif answered <= 3:
-        level = "A0.2"
+    if known_words is not None:
+        for raw in known_words:
+            text = " ".join(str(raw or "").split())
+            if text:
+                add_word(text)
     else:
-        level = "A0.3"
+        for raw in _split_words(known_text):
+            add_word(raw)
+
+    known_words_out = recognized
+
+    if transcript is not None:
+        correct = [probe for probe in transcript if probe.get("correct") is True]
+        if sum(probe.get("band", 0) >= 2 for probe in correct) >= 2:
+            level = "A2.0"
+        elif sum(probe.get("band", 0) >= 1 for probe in correct) >= 2:
+            level = "A1.0"
+        elif correct:
+            level = "A0.5"
+        else:
+            level = "A0.0"
+    else:
+        answered = sum(
+            1
+            for answers in answers_by_step.values()
+            for answer in answers
+            if (answer or "").strip()
+        )
+        if answered == 0:
+            level = "A0.0"
+        elif answered == 1:
+            level = "A0.1"
+        elif answered <= 3:
+            level = "A0.2"
+        else:
+            level = "A0.3"
 
     copy = calibration_copy(native_lang)
     return {
         "cefr_level": level,
-        "known_words": known_words,
+        "known_words": known_words_out,
         "starting_focus": copy["mock_notes"],
         "recommended_topic": copy["recommended_topic"],
         "placement_notes": "",

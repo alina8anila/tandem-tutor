@@ -1,4 +1,8 @@
-/* Калібрування зі збереженням відповідей і переглядом пройдених питань. */
+/* Калібрування зі збереженням відповідей і переглядом пройдених питань.
+ *
+ * cal-v3: крок 1 — теми, крок 2 — слова, кроки 3–7 — п'ять адаптивних
+ * завдань. Старіші сесії лишаються сумісними: крок 1 — слова, далі завдання.
+ */
 
 import { auth, calibration, errorMessage } from "../api.js";
 
@@ -9,8 +13,13 @@ const EXAMPLES = {
   ka: "როგორ ხარ?",
 };
 
-function splitKnownWords(value) {
-  return value.split(/[,;.!?\n]+/).map((item) => item.trim().replace(/\s+/g, " ")).filter(Boolean);
+const CHIP_LIMITS = { topics: 12, known_words: 50 };
+
+function splitChips(value) {
+  return value
+    .split(/[,;\n]+/)
+    .map((item) => item.trim().replace(/\s+/g, " "))
+    .filter(Boolean);
 }
 
 function el(tag, className, text) {
@@ -34,10 +43,24 @@ export function renderCalibration({ user, onComplete }) {
     return selectedStep === session.step ? session : session.review.find((item) => item.step === selectedStep);
   }
 
+  function kindFor(question) {
+    return question.prompt?.kind || "legacy";
+  }
+
   function directionFor(question) {
-    if (question.step === 1) return null;
+    const kind = kindFor(question);
+    if (kind === "topics" || kind === "known_words") return null;
     if (question.prompt?.direction) return question.prompt.direction;
     return question.source?.text ? "translate_to_target" : "translate_to_native";
+  }
+
+  function titleFor(question, direction) {
+    const kind = kindFor(question);
+    if (kind === "topics") return t.topicTitle;
+    if (kind === "known_words") return t.wordsTitle;
+    if (direction === "translate_to_native") return t.readingTitle;
+    if (direction === "translate_to_target") return t.writeTitle || t.titles[2];
+    return t.titles[0];
   }
 
   // --- Стани екрана ---------------------------------------------------------
@@ -136,63 +159,64 @@ export function renderCalibration({ user, onComplete }) {
     return fields;
   }
 
-  function knownWordFields(value) {
-    let words = splitKnownWords(value);
+  /** Чипи тем або слів: поле + Enter/«Додати», без перевірки абетки. */
+  function chipFields({ initial, kind, labelText, helpText, placeholder, addLabel, lang }) {
+    const limit = CHIP_LIMITS[kind] || 50;
+    let chips = initial.flatMap((value) => splitChips(value));
+    chips = [...new Set(chips)];
     const fields = el("div", "answer-fields");
     const label = el("label", "field");
     const input = el("textarea", "field__input");
     input.rows = 2;
-    input.lang = user.target_lang;
+    if (lang) input.lang = lang;
     input.maxLength = 2000;
-    input.placeholder = `${t.examples}: ${EXAMPLES[user.target_lang] || ""}`;
-    const help = el("p", "muted", t.knownHelp);
-    help.id = "calibration-known-help";
+    input.placeholder = placeholder || labelText;
+    const help = el("p", "muted", helpText);
+    help.id = "calibration-chip-help";
     input.setAttribute("aria-describedby", help.id);
-    label.append(el("span", "field__label", t.knownEntry), input);
-    const add = el("button", "btn btn--ghost", t.addWord);
+    label.append(el("span", "field__label", labelText), input);
+    const add = el("button", "btn btn--ghost", addLabel);
     add.type = "button";
     const list = el("ul", "calibration__known-list");
     const error = el("p", "muted", "");
     error.setAttribute("role", "status");
     error.hidden = true;
 
-    function drawWords() {
+    function drawChips() {
       list.replaceChildren();
-      for (const word of words) {
+      for (const chip of chips) {
         const item = el("li", "calibration__known-item");
         const remove = el("button", "btn btn--quiet", "×");
         remove.type = "button";
-        remove.setAttribute("aria-label", t.removeWord(word));
+        remove.setAttribute("aria-label", t.removeWord(chip));
         remove.addEventListener("click", () => {
-          words = words.filter((entry) => entry !== word);
+          chips = chips.filter((entry) => entry !== chip);
           error.hidden = true;
-          drawWords();
+          drawChips();
           input.focus();
         });
-        const text = el("span", "", word);
-        text.lang = user.target_lang;
+        const text = el("span", "", chip);
+        if (lang) text.lang = lang;
         item.append(text, remove);
         list.append(item);
       }
     }
 
     function read() {
-      const additions = splitKnownWords(input.value);
-      const script = user.target_lang === "ka" ? /\p{Script=Georgian}/u : /\p{Script=Cyrillic}/u;
-      const invalidScript = additions.some((word) => !script.test(word) || /\p{Script=Latin}/u.test(word));
-      const combined = [...new Set([...words, ...additions])];
-      const tooLong = combined.length > 50 || combined.join("\n").length > 2000
-        || additions.some((word) => word.length > 200);
-      if (invalidScript || tooLong) {
-        error.textContent = invalidScript ? t.knownScript : t.knownLimit;
+      const additions = splitChips(input.value);
+      const combined = [...new Set([...chips, ...additions])];
+      const tooMany = combined.length > limit;
+      const tooLong = combined.some((chip) => chip.length > 200) || combined.join("\n").length > 2000;
+      if (tooMany || tooLong) {
+        error.textContent = kind === "topics" ? t.topicLimit : t.knownLimit;
         error.hidden = false;
         return null;
       }
-      words = combined;
+      chips = combined;
       input.value = "";
       error.hidden = true;
-      drawWords();
-      return [words.join("\n")];
+      drawChips();
+      return chips;
     }
 
     add.addEventListener("click", () => {
@@ -205,7 +229,7 @@ export function renderCalibration({ user, onComplete }) {
         read();
       }
     });
-    drawWords();
+    drawChips();
     fields.append(label, help, add, list, error);
     return { fields, read };
   }
@@ -231,23 +255,35 @@ export function renderCalibration({ user, onComplete }) {
     onComplete({ user: result.user, session: result.session });
   }
 
-  async function submit(answers) {
+  async function submit(payload) {
     if (busy) return;
     const question = currentQuestion();
     const currentStep = question.step;
     const revise = currentStep < session.step;
-    drafts.set(currentStep, answers);
-    const previousAnswers = currentStep === 1 && revise
-      ? [splitKnownWords(question.answers[0] || "").join("\n")] : question.answers;
-    if (revise && answers.every((answer, index) => answer.trim() === previousAnswers[index])) {
-      navigate(currentStep + 1, answers);
-      return;
+    drafts.set(currentStep, payload.answers);
+    if (revise) {
+      const previous = question.answers || [];
+      const candidate = payload.topics ?? payload.answers;
+      if (candidate.length === previous.length && candidate.every((value, index) => value === previous[index])) {
+        navigate(currentStep + 1, payload.answers);
+        return;
+      }
     }
     busy = true;
-    showBusy(session.adaptive && currentStep > 1 ? t.checking : t.waiting[currentStep - 1]);
+    const kind = kindFor(question);
+    const saving = kind === "topics" || kind === "known_words";
+    showBusy(
+      saving ? t.oneMoment
+        : session.adaptive && currentStep > 1 ? t.checking
+          : t.waiting[currentStep - 1] || t.oneMoment
+    );
 
     try {
-      const result = await calibration.answer(session.id, answers, currentStep, { revise, revision: session.revision });
+      const result = await calibration.answer(session.id, payload.answers, currentStep, {
+        revise,
+        revision: session.revision,
+        topics: payload.topics,
+      });
       busy = false;
 
       if (result.session.status === "completed") {
@@ -269,18 +305,18 @@ export function renderCalibration({ user, onComplete }) {
         return;
       }
       const aiFailed = error.status === 502 && error.data?.code === "ai_failed";
-      showError(errorMessage(error), aiFailed ? answers : null);
+      showError(errorMessage(error), aiFailed ? payload : null);
     }
   }
 
-  function showError(message, failedAnswers) {
+  function showError(message, failedPayload) {
     const card = el("section", "card");
     card.append(el("h2", "", common.failed), el("p", "alert", message));
 
-    if (failedAnswers) {
+    if (failedPayload) {
       const retry = el("button", "btn btn--primary btn--wide", common.retry);
       retry.type = "button";
-      retry.addEventListener("click", () => session.adaptive ? submit(failedAnswers) : replay(failedAnswers));
+      retry.addEventListener("click", () => session.adaptive ? submit(failedPayload) : replay(failedPayload));
       card.append(retry);
       card.append(
         el(
@@ -290,8 +326,8 @@ export function renderCalibration({ user, onComplete }) {
         )
       );
     }
-    if (!failedAnswers || session.adaptive) {
-      const retry = el("button", failedAnswers ? "btn btn--quiet btn--wide" : "btn btn--primary btn--wide", common.back);
+    if (!failedPayload || session.adaptive) {
+      const retry = el("button", failedPayload ? "btn btn--quiet btn--wide" : "btn btn--primary btn--wide", common.back);
       retry.type = "button";
       retry.addEventListener("click", draw);
       card.append(retry);
@@ -302,7 +338,8 @@ export function renderCalibration({ user, onComplete }) {
   }
 
   /** Повтор після збою оцінки: скидаємо сесію й швидко відтворюємо відповіді. */
-  async function replay(failedAnswers) {
+  async function replay(failedPayload) {
+    const failedAnswers = failedPayload?.answers ?? failedPayload;
     showBusy(t.retrying);
     const sequence = [...(session.review || []).map((item) => item.answers), failedAnswers];
     try {
@@ -320,7 +357,7 @@ export function renderCalibration({ user, onComplete }) {
       drafts.clear();
       draw();
     } catch (error) {
-      showError(errorMessage(error), failedAnswers);
+      showError(errorMessage(error), failedPayload);
     }
   }
 
@@ -336,18 +373,17 @@ export function renderCalibration({ user, onComplete }) {
 
     const question = currentQuestion();
     const step = question.step;
+    const kind = kindFor(question);
     const direction = directionFor(question);
     const fragment = document.createDocumentFragment();
-    const total = Math.max(session.progress?.total || 3, session.adaptive || session.step > 3 ? 6 : 3, session.step);
+    const total = Math.max(session.progress?.total || (session.adaptive ? 7 : 3), step);
     fragment.append(progressBar(step, total));
 
     const head = el("header", "calibration__head");
     const difficulty = question.prompt?.difficulty;
-    const title = direction === "translate_to_native" ? t.readingTitle
-      : direction === "translate_to_target" ? t.titles[2] : t.titles[0];
     head.append(
       el("p", "eyebrow", [t.step(step, total), difficulty].filter(Boolean).join(" · ")),
-      el("h1", "calibration__title", title)
+      el("h1", "calibration__title", titleFor(question, direction))
     );
     fragment.append(head);
 
@@ -359,9 +395,47 @@ export function renderCalibration({ user, onComplete }) {
     if (question.prompt?.text) {
       card.append(el("p", "calibration__prompt", question.prompt.text));
     }
-    const known = step === 1 ? knownWordFields((drafts.get(step) || question.answers || [])[0] || "") : null;
-    card.append(known ? known.fields : answerFields(question, direction));
+
+    let chip = null;
+    if (kind === "topics") {
+      chip = chipFields({
+        initial: drafts.get(step) || question.answers || [],
+        kind,
+        labelText: t.topicEntry,
+        helpText: t.topicHelp,
+        placeholder: t.topicEntry,
+        addLabel: t.addTopic,
+        lang: user.native_lang,
+      });
+      card.append(chip.fields);
+    } else if (kind === "known_words") {
+      const example = EXAMPLES[user.target_lang] || "";
+      chip = chipFields({
+        initial: drafts.get(step) || question.answers || [],
+        kind,
+        labelText: t.knownEntry,
+        helpText: t.knownHelp,
+        placeholder: example ? `${t.examples}: ${example}` : t.knownEntry,
+        addLabel: t.addWord,
+        lang: user.target_lang,
+      });
+      card.append(chip.fields);
+    } else {
+      card.append(answerFields(question, direction));
+    }
     if (step < session.step) card.append(el("p", "muted", t.editAnswer));
+
+    function readPayload() {
+      if (chip) {
+        const chips = chip.read();
+        if (chips === null) return null;
+        return {
+          answers: [chips.join("\n")],
+          topics: kind === "topics" ? chips : undefined,
+        };
+      }
+      return { answers: readAnswers(card, question) };
+    }
 
     const actions = el("div", "calibration__actions");
     const submitBtn = el(
@@ -371,26 +445,33 @@ export function renderCalibration({ user, onComplete }) {
     );
     submitBtn.type = "button";
     submitBtn.addEventListener("click", () => {
-      const answers = known ? known.read() : readAnswers(card, question);
-      if (answers) submit(answers);
+      const payload = readPayload();
+      if (payload) submit(payload);
     });
 
     const skipBtn = el(
       "button",
       "btn btn--quiet",
-      step === 1 ? t.nothingKnown : t.skip
+      kind === "known_words" ? t.nothingKnown : t.skip
     );
     skipBtn.type = "button";
     skipBtn.addEventListener("click", () => {
-      const count = question.prompt?.fields || 1;
-      submit(Array.from({ length: count }, () => ""));
+      if (kind === "topics") submit({ answers: [""], topics: [] });
+      else if (chip) submit({ answers: [""] });
+      else {
+        const count = question.prompt?.fields || 1;
+        submit({ answers: Array.from({ length: count }, () => "") });
+      }
     });
 
     actions.append(submitBtn, skipBtn);
     if (session.review?.some((item) => item.step === step - 1)) {
       const backBtn = el("button", "btn btn--ghost", t.previousQuestion);
       backBtn.type = "button";
-      backBtn.addEventListener("click", () => navigate(step - 1, readAnswers(card, question)));
+      backBtn.addEventListener("click", () => {
+        const payload = readPayload();
+        navigate(step - 1, payload ? payload.answers : []);
+      });
       actions.append(backBtn);
     }
     card.append(actions);

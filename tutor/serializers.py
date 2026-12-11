@@ -44,6 +44,11 @@ class CalibrationAnswerSerializer(serializers.Serializer):
     revision = serializers.CharField(max_length=64, required=False)
     answers = serializers.ListField(
         child=serializers.CharField(max_length=2000, allow_blank=True),
-        allow_empty=False,
-        max_length=2,
+        required=False,
+        max_length=20,
+    )
+    topics = serializers.ListField(
+        child=serializers.CharField(max_length=200, allow_blank=True),
+        required=False,
+        max_length=12,
     )

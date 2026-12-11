@@ -71,8 +71,9 @@ class CalibrationAnswerView(APIView):
         try:
             session = calibration_service.get_session(request.user, session_id)
             session = calibration_service.submit_answers(
-                session, serializer.validated_data["answers"],
+                session, serializer.validated_data.get("answers"),
                 expected_step=serializer.validated_data.get("step"),
+                topics=serializer.validated_data.get("topics"),
                 revise=serializer.validated_data["revise"],
                 revision=serializer.validated_data.get("revision"),
             )

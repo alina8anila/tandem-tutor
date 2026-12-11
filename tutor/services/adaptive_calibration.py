@@ -6,20 +6,37 @@ from tutor.services.ai.phrases import adaptive_phrase
 from tutor.services.languages import teaching_language
 
 BANDS = ("A0", "A1", "A2")
-TOTAL_STEPS = 6
+
+# cal-v3: теми (1), слова (2) і п'ять адаптивних завдань (3–7).
+TOTAL_STEPS = 7
+PROBE_START = 3
+
+# Старіші адаптивні сесії: слова (1) і п'ять завдань (2–6).
+LEGACY_TOTAL_STEPS = 6
+LEGACY_PROBE_START = 2
 
 
-def next_question(questions, step, last_correct, user):
+def next_question(questions, step, last_correct, user, *, probe_index=0):
     band = questions[-1]["band"] if questions else 0
     if last_correct is not None:
         band = max(0, min(len(BANDS) - 1, band + (1 if last_correct else -1)))
 
-    same_band = [question for question in questions if question["band"] == band]
-    if same_band:
-        last_direction = same_band[-1]["direction"]
-        direction = "translate_to_target" if last_direction == "translate_to_native" else "translate_to_native"
+    # Без абетки калібрування лише на читання й переклад рідною мовою.
+    if user.script_literacy == "none":
+        direction = "translate_to_native"
     else:
-        direction = "translate_to_native" if step % 2 == 0 else "translate_to_target"
+        same_band = [question for question in questions if question["band"] == band]
+        if same_band:
+            last_direction = same_band[-1]["direction"]
+            direction = (
+                "translate_to_target"
+                if last_direction == "translate_to_native"
+                else "translate_to_native"
+            )
+        else:
+            direction = "translate_to_native" if probe_index % 2 == 0 else "translate_to_target"
+
+    same_band = [question for question in questions if question["band"] == band]
     index = len(same_band)
     question = adaptive_phrase(user.target_lang, band, index, direction)
     return {**question, "step": step, "band": band, "direction": direction}
