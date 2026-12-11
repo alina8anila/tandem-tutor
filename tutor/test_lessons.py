@@ -8,6 +8,7 @@ from rest_framework.test import APITestCase
 
 from accounts.models import User
 from tutor.models import (
+    CalibrationSession,
     DrillAttempt,
     Lesson,
     LessonParticipant,
@@ -83,6 +84,126 @@ class LessonAPITestCase(APITestCase):
         with patch.object(lesson_service, "_enqueue_generation", side_effect=run):
             with self.captureOnCommitCallbacks(execute=True):
                 return self.client.post(GENERATE_URL, {"solo": solo}, format="json")
+
+
+class PairMissionTests(LessonAPITestCase):
+    def practice(self, lesson, user):
+        self.client.force_authenticate(user)
+        participant = lesson.participants.get(user=user)
+        for drill in participant.lesson_json["drills"]:
+            result = self.client.post(answer_url(lesson.pk, drill["id"]), {
+                "answer": drill["accepted_answers"][0],
+            }, format="json")
+            assert result.status_code == 200 and result.data["is_correct"], result.data
+        return participant
+
+    def test_pair_completes_mission_once_and_can_start_the_next_lesson(self):
+        room, first, second = make_pair()
+        self.client.force_authenticate(first)
+        lesson = Lesson.objects.get(pk=self.generate().data["id"])
+        ready = f"/api/v1/lessons/{lesson.pk}/ready/"
+        confirm = f"/api/v1/lessons/{lesson.pk}/mission/confirm/"
+        assert self.client.post(ready).data["code"] == "practice_not_finished"
+        assert self.client.post(confirm).data["code"] == "mission_locked"
+        assert self.client.get(detail_url(lesson.pk)).data["lesson"]["live_mission"] == {"available": False}
+
+        first_part = self.practice(lesson, first)
+        first_ready = self.client.post(ready)
+        assert first_ready.status_code == 200
+        assert first_ready.data["theme_chooser"]["is_me"] is True
+        assert first_ready.data["lesson"]["sync_state"] == "waiting_partner_ready"
+        first_part.refresh_from_db()
+        ready_at = first_part.ready_at
+        assert self.client.post(ready).status_code == 200
+        first_part.refresh_from_db()
+        assert first_part.ready_at == ready_at
+        assert self.client.post(confirm).data["code"] == "mission_locked"
+
+        self.practice(lesson, second)
+        second_ready = self.client.post(ready).data
+        assert second_ready["theme_chooser"]["id"] == str(first.pk)
+        assert second_ready["theme_chooser"]["is_me"] is False
+        assert second_ready["mission_unlocked"] is True
+        assert second_ready["lesson"]["live_mission"]["text_target"]
+        assert self.client.post(confirm).data["lesson"]["sync_state"] == "waiting_partner_confirm"
+        Lesson.objects.filter(pk=lesson.pk).update(created_at=timezone.now() - timedelta(days=10))
+        assert self.client.get(CURRENT_URL).data["lesson"]["id"] == str(lesson.pk)
+        room.refresh_from_db()
+        assert room.streak_days == 0
+
+        self.client.force_authenticate(first)
+        result = self.client.post(confirm).data["lesson"]
+        assert result["sync_state"] == "completed"
+        assert result["completed_at"]
+        assert self.client.post(confirm).data["lesson"]["completed_at"] == result["completed_at"]
+        room.refresh_from_db()
+        assert room.streak_days == 1
+        assert room.last_streak_date == timezone.localdate()
+        assert set(Vocabulary.objects.filter(user=first, times_practiced__gt=0).values_list("times_practiced", flat=True)) == {1}
+        assert self.client.get(CURRENT_URL).data["lesson"] is None
+        history = self.client.get("/api/v1/lessons/history/").data
+        assert [item["id"] for item in history["results"]] == [str(lesson.pk)]
+        assert history["results"][0]["theme_chooser"]["is_me"] is True
+        assert "drills" not in history["results"][0]
+        replay = self.client.post(f"/api/v1/lessons/{lesson.pk}/replay/", {"practice_round": 1})
+        assert replay.data["lesson"]["status"] == "completed"
+        assert replay.data["lesson"]["practice_round"] == 2
+        drill = first_part.lesson_json["drills"][0]
+        answer = self.client.post(answer_url(lesson.pk, drill["id"]), {
+            "practice_round": 2, "answer": drill["accepted_answers"][0],
+        })
+        assert answer.status_code == 200
+        assert self.client.get(CURRENT_URL).data["lesson"] is None
+        assert self.generate().data["id"] != str(lesson.pk)
+
+        self.client.force_authenticate(make_user("outsider"))
+        assert self.client.post(ready).status_code == 404
+        assert self.client.post(confirm).status_code == 404
+        assert self.client.get("/api/v1/lessons/history/").data["count"] == 0
+
+    def test_finished_lesson_updates_streak_once_per_calendar_day(self):
+        room, first, second = make_pair()
+        today = timezone.localdate()
+        room.streak_days = 2
+        room.last_streak_date = today - timedelta(days=1)
+        room.save(update_fields=["streak_days", "last_streak_date"])
+        for _ in range(2):
+            lesson = Lesson.objects.create(room=room, status=Lesson.Status.ACTIVE)
+            for user in (first, second):
+                LessonParticipant.objects.create(lesson=lesson, user=user, is_ready=True, ready_at=timezone.now())
+            self.client.force_authenticate(first)
+            url = f"/api/v1/lessons/{lesson.pk}/mission/confirm/"
+            assert self.client.post(url).status_code == 200
+            self.client.force_authenticate(second)
+            assert self.client.post(url).data["lesson"]["status"] == "completed"
+        room.refresh_from_db()
+        assert room.streak_days == 3
+        assert room.last_streak_date == today
+
+    def test_adaptation_uses_first_round_and_ignores_retries(self):
+        user = make_user()
+        now = timezone.now()
+        CalibrationSession.objects.create(
+            user=user, status=CalibrationSession.Status.COMPLETED, completed_at=now - timedelta(days=7),
+        )
+        for index in range(7):
+            lesson = Lesson.objects.create(
+                room=user.room, status=Lesson.Status.COMPLETED, completed_at=now - timedelta(hours=7 - index),
+            )
+            part = LessonParticipant.objects.create(user=user, lesson=lesson)
+            for drill in ("d1", "d2", "d3"):
+                DrillAttempt.objects.create(participant=part, drill_id=drill, is_correct=True, practice_round=1)
+                DrillAttempt.objects.create(participant=part, drill_id=drill, is_correct=False, practice_round=2)
+            if index < 6:
+                assert lesson_service._update_level(user, now) == "A0.2"
+        assert lesson_service._update_level(user, now) == "A0.3"
+        assert user.level_updated_at == now
+        CalibrationSession.objects.create(user=user, status=CalibrationSession.Status.COMPLETED, completed_at=now)
+        recent = Lesson.objects.create(room=user.room, status=Lesson.Status.COMPLETED, completed_at=now)
+        part = LessonParticipant.objects.create(user=user, lesson=recent)
+        for passed in (False, False, True):
+            DrillAttempt.objects.create(participant=part, drill_id="d1", is_correct=passed)
+        assert lesson_service._update_level(user, now) == "A0.2"
 
 
 class LessonGenerationTests(LessonAPITestCase):

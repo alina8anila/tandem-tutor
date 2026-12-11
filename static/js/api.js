@@ -256,6 +256,11 @@ async function readLesson(path, { id } = {}) {
     const data = await request(path);
     if (owner != null && owner === userId && ["ready", "active"].includes(data.lesson?.status)) {
       saveOffline(key, data.lesson);
+    } else if (owner != null && owner === userId) {
+      const cached = readOffline(key);
+      if (data.lesson?.status === "completed" && (!cached || cached.id === data.lesson.id)) {
+        saveOffline(key, data.lesson);
+      }
     }
     return data;
   } catch (error) {
@@ -277,13 +282,29 @@ export const lessons = {
     return readLesson(`/lessons/${id}/`, { id });
   },
 
+  history(page = 1) {
+    return request(`/lessons/history/?page=${page}`);
+  },
+
+  ready(id) {
+    return updatePairLesson(id, "ready");
+  },
+
+  confirmMission(id) {
+    return updatePairLesson(id, "mission/confirm");
+  },
+
   async replay(id, practiceRound) {
     const owner = userId;
     const data = await request(`/lessons/${id}/replay/`, {
       method: "POST",
       body: { practice_round: practiceRound },
     });
-    if (owner != null && owner === userId) saveOffline(lessonCacheKey(), data.lesson);
+    const key = lessonCacheKey();
+    const cached = readOffline(key);
+    if (owner != null && owner === userId && (data.lesson.status !== "completed" || !cached || cached.id === id)) {
+      saveOffline(key, data.lesson);
+    }
     return data;
   },
 
@@ -306,6 +327,15 @@ export const lessons = {
     return result;
   },
 };
+
+async function updatePairLesson(id, action) {
+  const owner = userId;
+  const data = await request(`/lessons/${id}/${action}/`, { method: "POST" });
+  if (owner != null && owner === userId) {
+    saveOffline(lessonCacheKey(), data.lesson);
+  }
+  return data;
+}
 
 /** Витягує людське повідомлення з помилки DRF. */
 export function errorMessage(error) {

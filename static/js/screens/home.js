@@ -3,7 +3,8 @@
 import { auth, errorMessage, lessons, request } from "../api.js";
 import { copyText } from "../clipboard.js";
 import { langName, levelLabel } from "../labels.js";
-import { localizedText, uiCopy } from "../ui-copy.js";
+import { lessonCopy } from "../lesson-copy.js";
+import { localeFor, localizedText, uiCopy } from "../ui-copy.js";
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -15,6 +16,9 @@ function el(tag, className, text) {
 export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
   const language = user.native_lang;
   const { home: t, common } = uiCopy(language);
+  const locale = localeFor(language);
+  const pair = lessonCopy[locale];
+  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
   const room = user.room || {};
   const partner = user.partner;
   const displayName = user.display_name || user.username;
@@ -41,6 +45,11 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
   let polling = null;
   let offline = false;
   let loading = true;
+  let latestCompleted = null;
+
+  function chooserLabel(chooser) {
+    return chooser.is_me ? pair.chooserMe : pair.chooserPartner(chooser.name);
+  }
 
   function clearPolling() {
     if (polling) {
@@ -49,25 +58,31 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
     }
   }
 
-  function schedulePolling() {
+  function schedulePolling(delay = 3000) {
     clearPolling();
     polling = setTimeout(async () => {
       polling = null;
       if (!screen.isConnected) return;
       if (document.hidden) {
-        schedulePolling();
+        schedulePolling(delay);
         return;
       }
       try {
         const data = await lessons.current();
+        if (!screen.isConnected) return;
+        const previous = lessonData;
         lessonData = data.lesson;
         offline = Boolean(data.offline);
         lessonError = "";
+        if (previous && !lessonData && !offline) {
+          loadHistory(1);
+          auth.me().then(updateProfile).catch(() => {});
+        }
       } catch (error) {
         lessonError = errorMessage(error);
       }
       drawLesson();
-    }, 3000);
+    }, delay);
   }
 
   function drawLesson() {
@@ -93,6 +108,9 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
     }
 
     if (!lessonData) {
+      if (latestCompleted?.theme_chooser) {
+        lessonCard.append(el("p", "muted", chooserLabel(latestCompleted.theme_chooser)));
+      }
       if (!room.is_full) {
         lessonCard.append(el("p", "muted", t.partnerRequired));
         return;
@@ -148,7 +166,14 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
     }
     lessonCard.append(facts);
 
-    if (lessonData.partner) {
+    if (lessonData.sync_state && lessonData.sync_state !== "training") {
+      lessonCard.append(el("p", "muted", pair[lessonData.sync_state]));
+      if (lessonData.sync_state === "mission_unlocked" && lessonData.partner?.is_completed) {
+        lessonCard.append(el("p", "muted", pair.partnerConfirmed(lessonData.partner.name)));
+      }
+    } else if (lessonData.partner_ready && lessonData.partner) {
+      lessonCard.append(el("p", "muted", pair.partnerReady(lessonData.partner.name)));
+    } else if (lessonData.partner) {
       lessonCard.append(
         el(
           "p",
@@ -157,16 +182,21 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
         )
       );
     }
+    if (lessonData.theme_chooser) {
+      lessonCard.append(el("p", "muted", chooserLabel(lessonData.theme_chooser)));
+    }
 
     const open = el(
       "button",
       "btn btn--primary btn--wide",
-      lessonData.training_completed ? t.summary : progress.answered > 0 ? t.resume : t.start
+      lessonData.training_completed || lessonData.me_ready || lessonData.status === "completed"
+        ? t.summary : progress.answered > 0 ? t.resume : t.start
     );
     open.type = "button";
     open.addEventListener("click", () => onOpenLesson(lessonData.id));
     lessonCard.append(open);
     if (offline) lessonCard.append(el("p", "muted offline-lesson", t.offline));
+    else schedulePolling(lessonData.poll_after_ms || 7000);
   }
 
   async function generateLesson() {
@@ -218,13 +248,86 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
     [common.level, levelLabel(user.cefr_level)],
     [t.streak, t.days(room.streak_days || 0)],
   ];
+  const values = new Map();
   for (const [term, value] of rows) {
     const row = el("div", "facts__row");
-    row.append(el("dt", "", term), el("dd", "", value));
+    const cell = el("dd", "", value);
+    values.set(term, cell);
+    row.append(el("dt", "", term), cell);
     facts.append(row);
   }
   profile.append(facts);
   screen.append(profile);
+
+  function updateProfile(profile) {
+    if (!screen.isConnected) return;
+    values.get(common.level).textContent = levelLabel(profile.cefr_level);
+    values.get(t.streak).textContent = t.days(profile.room?.streak_days || 0);
+  }
+
+  const history = el("details", "card lesson-history");
+  history.append(el("summary", "", pair.history));
+  const historyList = el("ul", "word-list lesson-history__list");
+  const historyStatus = el("p", "muted");
+  historyStatus.setAttribute("role", "status");
+  const more = el("button", "btn btn--ghost btn--wide", pair.moreHistory);
+  more.type = "button";
+  more.hidden = true;
+  let nextPage = 1;
+  let loadingHistory = false;
+  history.append(historyList, historyStatus, more);
+  more.addEventListener("click", () => loadHistory(nextPage));
+  screen.append(history);
+
+  async function loadHistory(page) {
+    if (loadingHistory) return;
+    loadingHistory = true;
+    more.disabled = true;
+    historyStatus.textContent = pair.loadingHistory;
+    try {
+      const data = await lessons.history(page);
+      if (!screen.isConnected) return;
+      if (page === 1) {
+        latestCompleted = data.results[0] || null;
+        historyList.replaceChildren();
+        if (!lessonData && latestCompleted) drawLesson();
+      }
+      for (const item of data.results) {
+        const row = el("li", "word-list__item");
+        const label = localizedText(item.topic?.native, language) || t.lessonLabel;
+        const button = el("button", "btn btn--quiet", label);
+        button.type = "button";
+        button.addEventListener("click", () => onOpenLesson(item.id));
+        row.append(button);
+        if (item.completed_at) row.append(el("span", "muted", dateFormat.format(new Date(item.completed_at))));
+        if (item.level_after && item.level_after !== item.level_before) {
+          row.append(el("span", "muted", pair.levelChange(levelLabel(item.level_before), levelLabel(item.level_after))));
+        }
+        historyList.append(row);
+      }
+      historyStatus.textContent = historyList.childElementCount ? "" : pair.noHistory;
+      nextPage = page + 1;
+      more.hidden = !data.next;
+      more.textContent = pair.moreHistory;
+    } catch (error) {
+      if (!screen.isConnected) return;
+      historyStatus.textContent = errorMessage(error);
+      nextPage = page;
+      more.hidden = false;
+      more.textContent = common.retry;
+    } finally {
+      loadingHistory = false;
+      more.disabled = false;
+    }
+  }
+
+  history.addEventListener("toggle", () => {
+    if (history.open && nextPage === 1) loadHistory(1);
+  });
+  if (partner && navigator.onLine) {
+    loadHistory(1);
+    auth.me().then(updateProfile).catch(() => {});
+  }
 
   // --- Кімната --------------------------------------------------------------
 

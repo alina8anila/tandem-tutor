@@ -1,4 +1,5 @@
 from rest_framework import serializers, status
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -65,6 +66,36 @@ class LessonDetailView(APIView):
     def get(self, request, lesson_id):
         try:
             lesson = lesson_service.get_lesson(request.user, lesson_id)
+        except LessonError as exc:
+            return _error(exc)
+        return Response({"lesson": lesson_service.lesson_payload(lesson, request.user)})
+
+
+class LessonHistoryView(APIView):
+    def get(self, request):
+        paginator = PageNumberPagination()
+        paginator.page_size = 10
+        page = paginator.paginate_queryset(lesson_service.lesson_history(request.user), request)
+        return paginator.get_paginated_response([lesson_service.history_item(item, request.user) for item in page])
+
+
+class LessonReadyView(APIView):
+    def post(self, request, lesson_id):
+        try:
+            lesson = lesson_service.mark_ready(request.user, lesson_id)
+        except LessonError as exc:
+            return _error(exc)
+        data = lesson_service.lesson_payload(lesson, request.user)
+        return Response({
+            "lesson": data,
+            **{field: data[field] for field in ("me_ready", "partner_ready", "mission_unlocked", "theme_chooser")},
+        })
+
+
+class LessonMissionConfirmView(APIView):
+    def post(self, request, lesson_id):
+        try:
+            lesson = lesson_service.confirm_mission(request.user, lesson_id)
         except LessonError as exc:
             return _error(exc)
         return Response({"lesson": lesson_service.lesson_payload(lesson, request.user)})

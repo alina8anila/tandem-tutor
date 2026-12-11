@@ -1,8 +1,4 @@
-/* Урок: граматика → картки слів → 3 вправи → локальний підсумок.
- *
- * Етап 3 не завершує урок: «Я готовий», місія й підтвердження партнера —
- * Етап 4. Тут лише тренування й локальний прогрес.
- */
+/* Урок, підсумок вправ і спільна місія. */
 
 import { errorMessage, lessons } from "../api.js";
 import { levelLabel } from "../labels.js";
@@ -41,6 +37,8 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
   let offline = false;
   let replaying = false;
   let replayError = false;
+  let syncing = false;
+  let syncError = "";
 
   function clearPoll() {
     if (pollTimer) {
@@ -85,7 +83,7 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
     STAGES.forEach((name, index) => {
       const button = el("button", "steps__button", t[name]);
       button.type = "button";
-      button.disabled = busy || replaying || (index === 3 && !lesson.training_completed);
+      button.disabled = busy || replaying || syncing || (index === 3 && !lesson.training_completed && !lesson.me_ready);
       if (index === stage) button.setAttribute("aria-current", "step");
       button.addEventListener("click", () => {
         stage = index;
@@ -126,7 +124,20 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
     }
     const goal = localizedText(lesson.goal, locale);
     if (stage === 0 && goal) head.append(el("p", "muted", goal));
+    if (stage < 3) {
+      const status = el("p", "notice notice--calm lesson__partner-status");
+      status.setAttribute("role", "status");
+      setPartnerStatus(status);
+      head.append(status);
+    }
     return head;
+  }
+
+  function setPartnerStatus(status) {
+    const waitingForMe = Boolean(lesson.partner_ready && lesson.partner && !lesson.me_ready);
+    const message = waitingForMe ? t.partnerReadyDuringPractice(lesson.partner.name) : "";
+    if (status.textContent !== message) status.textContent = message;
+    status.hidden = !waitingForMe;
   }
 
   // --- Граматика ------------------------------------------------------------
@@ -269,7 +280,8 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
 
   async function submitAnswer(drillId, input) {
     const answer = input.value.trim();
-    if (!answer || busy || replaying || offline || lastVerdict?.is_correct) return;
+    if (!answer || busy || replaying || offline || (lesson.status === "completed" && practiceRound() === 1)
+        || lastVerdict?.is_correct) return;
     busy = true;
     error = "";
     input.disabled = true;
@@ -367,7 +379,8 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
       input.rows = 2;
       input.autocomplete = "off";
     }
-    input.readOnly = Boolean(lastVerdict?.is_correct) || offline;
+    const readOnly = offline || (lesson.status === "completed" && practiceRound() === 1);
+    input.readOnly = Boolean(lastVerdict?.is_correct) || readOnly;
     input.name = `drill-${drill.id}`;
     input.maxLength = 500;
     input.value = value;
@@ -409,7 +422,7 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
       });
       actions.append(next);
     }
-    if (!lastVerdict?.is_correct && !offline) {
+    if (!lastVerdict?.is_correct && !readOnly) {
       const submit = el(
         "button",
         `btn btn--${lastVerdict ? "quiet" : "primary"} btn--wide`,
@@ -464,6 +477,90 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
     return section;
   }
 
+  async function pairAction(action) {
+    if (syncing || replaying) return;
+    syncing = true;
+    syncError = "";
+    draw();
+    try {
+      const data = await action(lesson.id);
+      lesson = data.lesson;
+      stage = 3;
+    } catch (error) {
+      syncError = errorMessage(error);
+    } finally {
+      syncing = false;
+      if (screen.isConnected) draw();
+    }
+  }
+
+  async function remind(status) {
+    const text = `${t.reminder}\n${window.location.href}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ text });
+        return;
+      } catch (error) {
+        if (error.name === "AbortError") return;
+      }
+    }
+    status.textContent = await copyText(text) ? t.copiedLine : t.copyLineError;
+  }
+
+  function drawMission() {
+    const mission = lesson.live_mission;
+    const state = lesson.sync_state || "training";
+    const section = el("section", "chat-practice mission");
+    const status = el("p", "muted chat-practice__status");
+    status.setAttribute("role", "status");
+    section.append(el("h3", "", state === "completed" ? t.completed : t.mission));
+    if (state !== "completed") {
+      const message = state === "training" && lesson.partner_ready
+        ? t.partnerReady(lesson.partner.name) : t[state] || t.readyFirst;
+      section.append(el("p", "muted", message));
+      if (state === "mission_unlocked" && lesson.partner?.is_completed) {
+        section.append(el("p", "muted", t.partnerConfirmed(lesson.partner.name)));
+      }
+    }
+    if (lesson.theme_chooser) {
+      const chooser = lesson.theme_chooser;
+      section.append(el("p", "muted", chooser.is_me ? t.chooserMe : t.chooserPartner(chooser.name)));
+    }
+    if (state === "completed" && lesson.level_after && lesson.level_after !== lesson.level_before) {
+      section.append(el("p", "", t.levelChange(levelLabel(lesson.level_before), levelLabel(lesson.level_after))));
+    }
+    if (mission?.available) {
+      if (state === "mission_unlocked") section.append(el("p", "", t.missionLead));
+      const scenario = localizedText(mission.scenario, locale);
+      const hint = localizedText(mission.hint, locale);
+      if (scenario) section.append(el("p", "", scenario));
+      if (mission.text_target) {
+        const original = mission.text_target.replace(/^(?:Напиши партнеру|დაწერე პარტნიორს):\s*«(.*)»$/, "$1");
+        const translation = mission.text_native.replace(/^(?:Напиши партнеру|დაწერე პარტნიორს):\s*«(.*)»$/, "$1");
+        section.append(drawChatLine({ target: original, native: translation }, "div", status));
+      }
+      if (hint) section.append(el("p", "muted", hint));
+    }
+    if (!offline && (state === "training" || state === "mission_unlocked")) {
+      const action = state === "training" ? lessons.ready : lessons.confirmMission;
+      const label = state === "training" ? t.ready : t.confirmMission;
+      const button = el("button", "btn btn--primary btn--wide", syncing ? t.saving : label);
+      button.type = "button";
+      button.disabled = syncing || replaying;
+      button.addEventListener("click", () => pairAction(action));
+      section.append(button);
+    }
+    if (state === "waiting_partner_confirm" || state === "waiting_partner_ready") {
+      const button = el("button", "btn btn--ghost btn--wide", t.remind);
+      button.type = "button";
+      button.addEventListener("click", () => remind(status));
+      section.append(button);
+    }
+    if (syncError) section.append(el("p", "alert", syncError));
+    section.append(status);
+    return section;
+  }
+
   function drawSummary() {
     const progress = lesson.progress || { answered: 0, correct: 0, total: 3 };
     const total = progress.total || drills().length || 3;
@@ -480,6 +577,8 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
       ),
       el("p", "summary__points", t.points(new Intl.NumberFormat(locale).format(progress.first_points ?? correct), total))
     );
+
+    if (lesson.training_completed || lesson.me_ready || lesson.status === "completed") card.append(drawMission());
 
     if (lesson.vocabulary?.length) {
       card.append(
@@ -502,10 +601,10 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
     }
     if (chat?.turns?.length) card.append(drawChatPractice(chat));
 
-    if (!offline) {
-      const replay = el("button", "btn btn--primary btn--wide", replaying ? t.replaying : t.replay);
+    if (!offline && lesson.training_completed) {
+      const replay = el("button", "btn btn--ghost btn--wide", replaying ? t.replaying : t.replay);
       replay.type = "button";
-      replay.disabled = replaying;
+      replay.disabled = replaying || syncing;
       replay.addEventListener("click", replayLesson);
       card.append(replay);
       if (replayError) card.append(el("p", "alert", t.replayError));
@@ -579,6 +678,14 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
 
     screen.replaceChildren(fragment);
     window.scrollTo(0, 0);
+    schedulePairPoll();
+  }
+
+  function schedulePairPoll() {
+    clearPoll();
+    if (!offline && !busy && !syncing && !replaying && lesson.status !== "completed" && lesson.poll_after_ms) {
+      pollTimer = setTimeout(poll, lesson.poll_after_ms);
+    }
   }
 
   async function retryGeneration(event) {
@@ -602,7 +709,9 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
       return;
     }
     stage = 0;
-    if (lesson.training_completed || (drills().length && !nextDrill())) {
+    const practicingAgain = practiceRound() > 1 && !lesson.training_completed;
+    if (lesson.training_completed || (!practicingAgain && (lesson.me_ready || lesson.status === "completed"))
+        || (drills().length && !nextDrill())) {
       stage = 3;
     } else {
       const persisted = Object.entries(lesson.attempts || {}).at(-1);
@@ -623,18 +732,51 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
   }
 
   async function poll() {
+    pollTimer = null;
     if (!screen.isConnected) return;
     if (document.hidden) {
-      pollTimer = setTimeout(poll, 3000);
+      pollTimer = setTimeout(poll, lesson.poll_after_ms || 3000);
       return;
     }
+    const previous = lesson;
+    const previousProgress = lesson.progress;
+    const generating = previous.status === "generating";
     try {
-      const data = await lessons.current();
+      const data = await (generating ? lessons.current() : lessons.get(lessonId));
       if (!screen.isConnected) return;
-      if (data.lesson?.id === lessonId) applyLesson(data);
-      else await load();
+      if (generating) {
+        if (data.lesson?.id === lessonId) applyLesson(data);
+        else await load();
+      } else if (!busy && !syncing && !replaying && previous === lesson && previousProgress === lesson.progress && data.lesson) {
+        if (stage < 3 && !data.offline) {
+          const current = data.lesson;
+          Object.assign(lesson, {
+            partner: current.partner,
+            partner_ready: current.partner_ready,
+            me_ready: current.me_ready,
+            live_mission: current.live_mission,
+            sync_state: current.sync_state,
+            theme_chooser: current.theme_chooser,
+            status: current.status,
+            level_after: current.level_after,
+            poll_after_ms: current.poll_after_ms,
+          });
+          const status = screen.querySelector(".lesson__partner-status");
+          if (status) setPartnerStatus(status);
+          schedulePairPoll();
+          return;
+        }
+        lesson = data.lesson;
+        offline = Boolean(data.offline);
+        if (previous.sync_state !== lesson.sync_state ||
+            previous.partner_ready !== lesson.partner_ready ||
+            previous.partner?.is_completed !== lesson.partner?.is_completed || offline) {
+          draw();
+        } else schedulePairPoll();
+      }
     } catch {
-      pollTimer = setTimeout(poll, 3000);
+      if (generating) pollTimer = setTimeout(poll, 3000);
+      else schedulePairPoll();
     }
   }
 

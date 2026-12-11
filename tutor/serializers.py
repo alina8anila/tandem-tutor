@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework import serializers
 
 from tutor.models import Room
@@ -14,6 +17,12 @@ class RoomMemberSerializer(serializers.ModelSerializer):
 class RoomSerializer(serializers.ModelSerializer):
     members = RoomMemberSerializer(many=True, read_only=True)
     is_full = serializers.BooleanField(read_only=True)
+    streak_days = serializers.SerializerMethodField()
+
+    def get_streak_days(self, room):
+        if room.last_streak_date is None or room.last_streak_date < timezone.localdate() - timedelta(days=1):
+            return 0
+        return room.streak_days
 
     class Meta:
         model = Room

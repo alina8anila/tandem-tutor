@@ -5,12 +5,14 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
+from django.contrib.auth import get_user_model
 from django.db import close_old_connections, transaction
-from django.db.models import Q
+from django.db.models import F, OuterRef, Q, Subquery
 from django.utils import timezone
 from pydantic import ValidationError
 
 from tutor.models import (
+    CalibrationSession,
     DrillAttempt,
     Lesson,
     LessonParticipant,
@@ -23,7 +25,7 @@ from tutor.services.ai import client as ai_client
 from tutor.services.ai import lessons as ai_lessons
 from tutor.services.ai.schemas import UserLesson
 from tutor.services.languages import teaching_language, uses_teaching_script as _uses_teaching_script
-from tutor.services.level import parse_level
+from tutor.services.level import format_level, parse_level
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +102,9 @@ def cleanup_stale(room) -> None:
     lessons.filter(
         status__in=[Lesson.Status.READY, Lesson.Status.ACTIVE],
         created_at__lt=now - ABANDON_AFTER,
-    ).exclude(participants__attempts__isnull=False).update(status=Lesson.Status.ABANDONED)
+    ).exclude(
+        Q(participants__attempts__isnull=False) | Q(participants__is_ready=True)
+    ).update(status=Lesson.Status.ABANDONED)
 
 
 def _visible_lessons(user):
@@ -594,11 +598,146 @@ def _require_practice_round(participant, practice_round):
         raise LessonError("Проходження змінилося. Онови урок.", status=409, code="practice_round_changed")
 
 
+def _pair_progress(lesson, user):
+    participants = list(lesson.participants.select_for_update(of=("self",)).select_related("user").order_by("pk"))
+    me = next((part for part in participants if part.user_id == user.pk), None)
+    if me is None:
+        raise LessonError("Урок не знайдено", status=404)
+    if len(participants) != 2 or any(part.user.room_id != lesson.room_id for part in participants):
+        raise LessonError("Потрібні обидва учасники кімнати.", status=409, code="partner_required")
+    return me, participants
+
+
+@transaction.atomic
+def mark_ready(user, lesson_id):
+    lesson = _locked_lesson(user, lesson_id)
+    me, _ = _pair_progress(lesson, user)
+    if me.is_ready:
+        return lesson
+    if lesson.status not in (Lesson.Status.READY, Lesson.Status.ACTIVE):
+        raise LessonError("Урок недоступний", status=409, code="lesson_not_ready")
+    if not me.training_completed_at:
+        drills = (me.lesson_json or {}).get("drills") or []
+        progress, _ = _progress(me, drills)
+        if not drills or progress["answered"] != len(drills):
+            raise LessonError("Спочатку пройди всі вправи.", status=409, code="practice_not_finished")
+        me.training_completed_at = timezone.now()
+    me.is_ready = True
+    me.ready_at = timezone.now()
+    me.save(update_fields=["is_ready", "ready_at", "training_completed_at"])
+    return lesson
+
+
+def _locked_lesson(user, lesson_id):
+    visible = get_lesson(user, lesson_id)
+    return Lesson.objects.select_for_update().get(pk=visible.pk)
+
+
+def _first_attempts(parts):
+    first = DrillAttempt.objects.filter(
+        participant_id=OuterRef("participant_id"), drill_id=OuterRef("drill_id"), practice_round=1,
+    ).order_by("created_at", "pk").values("pk")[:1]
+    return DrillAttempt.objects.filter(
+        participant__in=parts, practice_round=1, pk=Subquery(first),
+    ).order_by("-created_at", "-pk")
+
+
+def _update_level(user, completed_at):
+    since = CalibrationSession.objects.filter(
+        user=user, status=CalibrationSession.Status.COMPLETED, completed_at__isnull=False,
+    ).order_by("-completed_at").values_list("completed_at", flat=True).first()
+    recent = LessonParticipant.objects.filter(
+        user=user, lesson__status=Lesson.Status.COMPLETED, lesson__solo_user__isnull=True,
+    ).order_by("-lesson__completed_at", "-lesson_id")
+    if since:
+        recent = recent.filter(lesson__completed_at__gte=since)
+    recent = list(recent.values_list("pk", flat=True)[:20])
+    attempts = list(_first_attempts(recent).values_list("participant_id", "is_correct")[:20])
+    if not attempts:
+        return user.cefr_level
+    correct = sum(passed for _, passed in attempts)
+    ordinal = parse_level(user.cefr_level)
+    if ordinal is None:
+        return user.cefr_level
+    change = -1 if 2 * correct < len(attempts) else 0
+    if len(recent) > 2 and len(attempts) == 20 and correct >= 18:
+        latest = list(_first_attempts(recent[:2]).values_list("participant_id", "is_correct"))
+        scores = [[passed for part, passed in latest if part == key] for key in recent[:2]]
+        if all(score and 5 * sum(score) >= 4 * len(score) for score in scores):
+            change = 1
+    level = format_level(ordinal + change)
+    if level != user.cefr_level:
+        user.cefr_level = level
+        user.level_updated_at = completed_at
+        user.save(update_fields=["cefr_level", "level_updated_at"])
+    return level
+
+
+def _record_vocabulary_practice(participant, completed_at):
+    first = dict(_first_attempts([participant.pk]).values_list("drill_id", "is_correct"))
+    words = {}
+    for drill in (participant.lesson_json or {}).get("drills") or []:
+        if drill["id"] in first:
+            for ref in drill.get("vocab_refs") or []:
+                key = normalize_word(ref)
+                words[key] = words.get(key, False) or first[drill["id"]]
+    for passed in (False, True):
+        matching = Vocabulary.objects.filter(
+            user_id=participant.user_id, word_key__in=[key for key, correct in words.items() if correct == passed],
+        )
+        matching.update(
+            times_practiced=F("times_practiced") + 1,
+            times_correct=F("times_correct") + int(passed),
+            last_practiced=completed_at,
+        )
+        if passed:
+            matching.filter(status=Vocabulary.Status.LEARNING, interval_days__gte=21, times_correct__gte=3).update(
+                status=Vocabulary.Status.LEARNED,
+            )
+
+
+@transaction.atomic
+def confirm_mission(user, lesson_id):
+    if not user.room_id:
+        raise LessonError("Урок не знайдено", status=404)
+    room = Room.objects.select_for_update().get(pk=user.room_id)
+    lesson = _locked_lesson(user, lesson_id)
+    me, participants = _pair_progress(lesson, user)
+    if me.is_completed:
+        return lesson
+    if lesson.status not in (Lesson.Status.READY, Lesson.Status.ACTIVE) or not all(part.is_ready for part in participants):
+        raise LessonError("Місія відкриється, коли обоє будуть готові.", status=409, code="mission_locked")
+    now = timezone.now()
+    me.is_completed = True
+    me.completed_at = now
+    me.save(update_fields=["is_completed", "completed_at"])
+    if not all(part.is_completed for part in participants):
+        return lesson
+
+    lesson.status = Lesson.Status.COMPLETED
+    lesson.completed_at = now
+    lesson.save(update_fields=["status", "completed_at"])
+    today = timezone.localdate(now)
+    if room.last_streak_date != today:
+        room.streak_days = room.streak_days + 1 if room.last_streak_date == today - timedelta(days=1) else 1
+        room.last_streak_date = today
+        room.save(update_fields=["streak_days", "last_streak_date"])
+
+    users = get_user_model().objects.select_for_update().in_bulk(part.user_id for part in participants)
+    levels = {}
+    for part in participants:
+        _record_vocabulary_practice(part, now)
+        levels[str(part.user_id)] = _update_level(users[part.user_id], now)
+    lesson.shared_json = {**(lesson.shared_json or {}), "level_after": levels}
+    lesson.save(update_fields=["shared_json"])
+    return lesson
+
+
 def restart_practice(user, lesson_id, practice_round):
     lesson = get_lesson(user, lesson_id)
     with transaction.atomic():
         lesson = Lesson.objects.select_for_update().get(pk=lesson.pk, room_id=user.room_id)
-        if lesson.status not in (Lesson.Status.READY, Lesson.Status.ACTIVE):
+        if lesson.status not in (Lesson.Status.READY, Lesson.Status.ACTIVE, Lesson.Status.COMPLETED):
             raise LessonError("Урок недоступний", status=409, code="lesson_not_ready")
         participant = lesson.participants.select_for_update().get(user=user)
         if participant.practice_round == practice_round + 1:
@@ -615,7 +754,10 @@ def restart_practice(user, lesson_id, practice_round):
 
 def answer_drill(user, lesson_id, drill_id: str, answer: str, practice_round=1) -> dict:
     lesson = get_lesson(user, lesson_id)
-    if lesson.status not in (Lesson.Status.READY, Lesson.Status.ACTIVE):
+    allowed_statuses = (Lesson.Status.READY, Lesson.Status.ACTIVE)
+    if practice_round > 1:
+        allowed_statuses += (Lesson.Status.COMPLETED,)
+    if lesson.status not in allowed_statuses:
         raise LessonError(
             "Урок ще не готовий. Спробуй за мить.",
             status=409,
@@ -639,7 +781,7 @@ def answer_drill(user, lesson_id, drill_id: str, answer: str, practice_round=1) 
 
     with transaction.atomic():
         lesson = Lesson.objects.select_for_update().get(pk=lesson.pk, room_id=user.room_id)
-        if lesson.status not in (Lesson.Status.READY, Lesson.Status.ACTIVE):
+        if lesson.status not in allowed_statuses:
             raise LessonError("Урок недоступний", status=409, code="lesson_not_ready")
         participant = lesson.participants.select_for_update().get(user=user)
         _require_practice_round(participant, practice_round)
@@ -739,6 +881,63 @@ def _chat_for_client(lesson, user, content):
     return {"turns": turns, "extension": extension}
 
 
+def _topic(lesson, user, content):
+    names = (lesson.shared_json or {}).get("topic") or {}
+    return {
+        "target": content.get("topic_target") or names.get(user.target_lang) or lesson.topic,
+        "native": content.get("topic_native") or names.get(user.native_lang) or lesson.topic,
+    }
+
+
+def _level_after(lesson, participant):
+    return ((lesson.shared_json or {}).get("level_after") or {}).get(str(participant.user_id), participant.level_before)
+
+
+def lesson_history(user):
+    return LessonParticipant.objects.filter(
+        user=user, lesson__room_id=user.room_id, lesson__solo_user__isnull=True,
+        lesson__status=Lesson.Status.COMPLETED,
+    ).select_related("lesson").prefetch_related("lesson__participants__user").order_by("-lesson__completed_at", "-lesson_id")
+
+
+def _theme_chooser(participants, user):
+    ready = [part for part in participants if part.is_ready and part.ready_at]
+    chooser = min(ready, key=lambda part: (part.ready_at, part.user_id), default=None)
+    if not chooser:
+        return None
+    return {
+        "id": str(chooser.user_id),
+        "name": chooser.user.display_name or chooser.user.username,
+        "is_me": chooser.user_id == user.pk,
+    }
+
+
+def history_item(participant, user):
+    lesson = participant.lesson
+    return {
+        "id": str(lesson.pk),
+        "topic": _topic(lesson, user, participant.lesson_json or {}),
+        "completed_at": lesson.completed_at.isoformat() if lesson.completed_at else None,
+        "level_before": participant.level_before,
+        "level_after": _level_after(lesson, participant),
+        "theme_chooser": _theme_chooser(lesson.participants.all(), user),
+    }
+
+
+def _mission_for_client(content, chat, unlocked):
+    if not unlocked:
+        return {"available": False}
+    mission = content.get("live_mission") or {}
+    sample = next(iter(chat["turns"]), {}) or next(iter((content.get("grammar") or {}).get("examples") or []), {})
+    return {
+        "available": True,
+        "text_target": mission.get("text_target") or sample.get("target", ""),
+        "text_native": mission.get("text_native") or sample.get("native", ""),
+        "scenario": mission.get("scenario", ""),
+        "hint": mission.get("hint", ""),
+    }
+
+
 def lesson_payload(lesson: Lesson, user) -> dict:
     if lesson.status in (Lesson.Status.GENERATING, Lesson.Status.FAILED, Lesson.Status.ABANDONED):
         return {
@@ -763,35 +962,53 @@ def lesson_payload(lesson: Lesson, user) -> dict:
         if part.user_id != user.pk
     ]
     partner = None
-    if partners:
-        other = partners[0].user
+    peer = partners[0] if partners else None
+    if peer:
+        other = peer.user
         partner = {
             "id": str(other.pk),
             "name": other.display_name or other.username,
-            "is_ready": partners[0].is_ready,
-            "training_completed": partners[0].training_completed_at is not None,
+            "is_ready": peer.is_ready,
+            "is_completed": peer.is_completed,
+            "training_completed": peer.training_completed_at is not None,
         }
+    unlocked = bool(peer and participant.is_ready and peer.is_ready)
+    sync_state = "training"
+    if lesson.status == Lesson.Status.COMPLETED:
+        sync_state = "completed"
+    elif participant.is_completed:
+        sync_state = "waiting_partner_confirm"
+    elif unlocked:
+        sync_state = "mission_unlocked"
+    elif participant.is_ready:
+        sync_state = "waiting_partner_ready"
+    chat = _chat_for_client(lesson, user, content)
 
     return {
         "id": str(lesson.id),
         "status": lesson.status,
-        "topic": {
-            "target": content.get("topic_target") or lesson.topic,
-            "native": content.get("topic_native") or lesson.topic,
-        },
+        "topic": _topic(lesson, user, content),
         "goal": content.get("goal") or "",
         "grammar": content.get("grammar") or {},
         "vocabulary": content.get("vocabulary") or [],
         "drills": _drills_for_client(drills),
-        "live_mission": {"available": False},
-        "chat_practice": _chat_for_client(lesson, user, content),
+        "live_mission": _mission_for_client(content, chat, unlocked),
+        "chat_practice": chat,
+        "sync_state": sync_state,
+        "me_ready": participant.is_ready,
+        "partner_ready": bool(peer and peer.is_ready),
+        "mission_unlocked": unlocked,
+        "me_confirmed": participant.is_completed,
+        "theme_chooser": _theme_chooser([participant, *partners], user),
+        "completed_at": lesson.completed_at.isoformat() if lesson.completed_at else None,
         "estimated_minutes": content.get("estimated_minutes", 8),
         "level_before": participant.level_before,
+        "level_after": _level_after(lesson, participant) if lesson.status == Lesson.Status.COMPLETED else None,
         "practice_round": participant.practice_round,
         "progress": progress,
         "attempts": attempts,
         "training_completed": bool(drills) and progress["answered"] == progress["total"],
         "is_solo": False,
         "partner": partner,
-        "poll_after_ms": 0,
+        "poll_after_ms": 7000 if lesson.status in (Lesson.Status.READY, Lesson.Status.ACTIVE) else 0,
     }

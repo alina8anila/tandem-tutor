@@ -956,3 +956,18 @@ textarea.field__input {
 .chat-practice__status:empty {
   margin: 0;
 }
+
+.mission {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+}
+
+.lesson-history__list .btn {
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.lesson-history .btn[hidden] {
+  display: none;
+}

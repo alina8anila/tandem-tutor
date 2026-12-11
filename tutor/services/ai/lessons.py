@@ -160,8 +160,9 @@ def _lesson_prompt(
      відповідь, і поясни, яка форма чи деталь тут важлива;
    - vocab_refs — точні значення target зі словника уроку або відомих слів, які тренує вправа;
    - transliteration — латиницею для цільового тексту завдання при script_literacy=none.
-4. live_mission — коротка фраза для реального повідомлення партнеру:
-   text_target (мовою навчання), text_native (рідною), scenario, hint.
+4. live_mission — завдання, щоб застосувати нову фразу в реальному чаті.
+   text_target — готова репліка мовою навчання без вступних вказівок,
+   text_native — її переклад, scenario і hint — рідною мовою учня.
 5. estimated_minutes — ціле число 7–10. cefr_level — точне значення рівня з профілю.
 6. goal — до 25 слів рідною мовою учня. Назви topic_target і topic_native — до 8 слів.
 7. chat_turns — якщо advanced_chat=true, рівно три персональні повідомлення
