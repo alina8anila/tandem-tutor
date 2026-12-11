@@ -27,8 +27,8 @@ from tutor.services.level import parse_level
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "lesson-v8"
-SCHEMA_VERSION = "8"
+PROMPT_VERSION = "lesson-v9"
+SCHEMA_VERSION = "9"
 
 GENERATING_TIMEOUT = timedelta(minutes=10)
 ABANDON_AFTER = timedelta(days=7)
@@ -216,7 +216,7 @@ def _drill_teaching_issues(drills, language):
     return []
 
 
-def validate_user_lesson(data, learner, word_count, known_words, *, chat_dialogue, needs_chat_extension):
+def validate_user_lesson(data, learner, word_count, known_words, *, chat_dialogue, advanced_chat):
     issues = []
     level = learner["cefr_level"]
     ordinal = parse_level(level)
@@ -291,35 +291,35 @@ def validate_user_lesson(data, learner, word_count, known_words, *, chat_dialogu
         for value in target_texts
     ):
         issues.append(f"Цільові приклади для {level}: до {max_words} слів і {max_sentences} речень")
-    extension = data["chat_extension"]
-    if len(extension) != int(needs_chat_extension):
+    turns = data["chat_turns"]
+    if len(turns) != (3 if advanced_chat else 0):
         issues.append(
-            "chat_extension: потрібна одна додаткова репліка для учня з вищим рівнем"
-            if needs_chat_extension else "chat_extension має бути порожнім"
+            "chat_turns: потрібні 3 персональні репліки учня з вищим рівнем"
+            if advanced_chat else "chat_turns має бути порожнім"
         )
-    elif extension:
-        line = extension[0]
+    elif turns:
         target_language = learner["target_lang"]
-        phrase = checks.normalize_answer(line["vocab_ref"], target_language)
-        message = checks.normalize_answer(line["target"], target_language)
-
-        def contains_phrase(text):
-            return f" {phrase} " in f" {text} "
-
-        if (
-            not phrase or normalize_word(line["vocab_ref"]) not in keys or not contains_phrase(message)
-            or any(contains_phrase(checks.normalize_answer(turn[target_language], target_language)) for turn in chat_dialogue)
-        ):
-            issues.append("Додаткова репліка має містити нову фразу з карток, якої немає в базовому діалозі")
-        if not (
-            1 <= len(line["target"].split()) <= max_words
-            and len(re.split(r"(?<=[.!?…])\s+", line["target"])) <= max_sentences
-            and _uses_teaching_script(line["target"], target_language)
-            and _uses_teaching_script(line["native"], language)
-        ):
-            issues.append(f"Потрібна двомовна репліка для чату до {max_words} слів і {max_sentences} речень")
-        if requires_translit and not checks.is_romanized(line["transliteration"]):
-            issues.append("Додатковій репліці потрібна транслітерація")
+        basic_messages = [checks.normalize_answer(turn[target_language], target_language) for turn in chat_dialogue]
+        messages = [checks.normalize_answer(turn["target"], target_language) for turn in turns]
+        refs = [normalize_word(turn["vocab_ref"]) for turn in turns]
+        if len(set(messages)) != 3 or len(set(refs)) != 3:
+            issues.append("Потрібні три різні персональні репліки, кожна зі своєю карткою")
+        for index, (turn, message, ref) in enumerate(zip(turns, messages, refs), start=1):
+            phrase = checks.normalize_answer(turn["vocab_ref"], target_language)
+            if (
+                not phrase or ref not in keys or f" {phrase} " not in f" {message} "
+                or any(f" {phrase} " in f" {basic} " for basic in basic_messages)
+            ):
+                issues.append(f"chat_turns[{index}]: використай нову фразу з картки, якої немає в базовому діалозі")
+            if not (
+                1 <= len(turn["target"].split()) <= max_words
+                and len(re.split(r"(?<=[.!?…])\s+", turn["target"])) <= max_sentences
+                and _uses_teaching_script(turn["target"], target_language)
+                and _uses_teaching_script(turn["native"], language)
+            ):
+                issues.append(f"chat_turns[{index}]: потрібна двомовна репліка до {max_words} слів і {max_sentences} речень")
+            if requires_translit and not checks.is_romanized(turn["transliteration"]):
+                issues.append(f"chat_turns[{index}]: потрібна транслітерація")
     return list(dict.fromkeys(issues))
 
 
@@ -333,7 +333,7 @@ def _generate_one(*, learner, known_words, word_count, issues=(), attempts=2, **
             data = UserLesson.model_validate(raw).model_dump()
             issues = validate_user_lesson(
                 data, learner, word_count, known_words,
-                chat_dialogue=context["chat_dialogue"], needs_chat_extension=context["needs_chat_extension"],
+                chat_dialogue=context["chat_dialogue"], advanced_chat=context["advanced_chat"],
             )
         except (ai_client.AIContentError, ValidationError) as exc:
             issues = [str(exc) if isinstance(exc, ai_client.AIContentError) else ai_client.validation_message(exc)]
@@ -452,7 +452,7 @@ def _build(lesson_id, member_ids):
             dialogue_steps=dialogue_steps,
             chat_dialogue=chat_dialogue,
             partner_level=partner["cefr_level"],
-            needs_chat_extension=is_advanced,
+            advanced_chat=is_advanced,
             known_words=known_map[learner["id"]],
             word_count=word_count,
             recent_topics=recent,
@@ -706,6 +706,19 @@ def _chat_for_client(lesson, user, content):
     target = user.target_lang
     native = user.native_lang
     show_transliteration = user.script_literacy != "fluent"
+    personal_turns = content.get("chat_turns")
+    if personal_turns:
+        return {
+            "turns": [
+                {
+                    "target": turn["target"],
+                    "native": turn["native"],
+                    "transliteration": turn["transliteration"] if show_transliteration else "",
+                }
+                for turn in personal_turns
+            ],
+            "extension": None,
+        }
     turns = [
         {
             "target": turn[target],

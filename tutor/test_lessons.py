@@ -208,7 +208,7 @@ class LessonGenerationTests(LessonAPITestCase):
         assert parts[giorgi.pk].level_before == "A2.0"
         assert Vocabulary.objects.filter(user=giorgi).count() == 5
 
-    def test_mixed_levels_share_chat_and_the_advanced_learner_gets_a_new_phrase(self):
+    def test_mixed_levels_get_different_chat_turns_on_the_same_topic(self):
         room, beginner, advanced = make_pair()
         advanced.cefr_level = "A2.0"
         advanced.save(update_fields=["cefr_level"])
@@ -222,33 +222,37 @@ class LessonGenerationTests(LessonAPITestCase):
         advanced_lesson = self.client.get(CURRENT_URL).data["lesson"]
         advanced_chat = advanced_lesson["chat_practice"]
 
+        assert beginner_lesson["topic"]["native"] == advanced_lesson["topic"]["target"]
         assert len(beginner_chat["turns"]) == len(advanced_chat["turns"]) == 3
-        for easy, hard in zip(beginner_chat["turns"], advanced_chat["turns"], strict=True):
-            assert (easy["target"], easy["native"]) == (hard["native"], hard["target"])
+        assert {line["native"] for line in beginner_chat["turns"]}.isdisjoint(
+            line["target"] for line in advanced_chat["turns"]
+        )
 
-        assert beginner_chat["extension"] is None
+        assert beginner_chat["extension"] is advanced_chat["extension"] is None
         assert len(beginner_lesson["vocabulary"]) == 4
         assert len(advanced_lesson["vocabulary"]) == 5
         assert {word["target"] for word in beginner_lesson["vocabulary"]}.isdisjoint(
             word["native"] for word in advanced_lesson["vocabulary"]
         )
-        assert "з собою" in advanced_chat["extension"]["target"]
-        assert any(word["target"] == "з собою" for word in advanced_lesson["vocabulary"])
-        assert not any("з собою" in turn["target"] for turn in advanced_chat["turns"])
         lesson = Lesson.objects.get(room=room)
-        assert not lesson.participants.get(user=beginner).lesson_json["chat_extension"]
+        assert not lesson.participants.get(user=beginner).lesson_json["chat_turns"]
+        personal = lesson.participants.get(user=advanced).lesson_json["chat_turns"]
+        assert [turn["vocab_ref"] for turn in personal] == ["з собою", "без цукру", "з вівсяним молоком"]
+        for line, turn in zip(advanced_chat["turns"], personal, strict=True):
+            assert turn["vocab_ref"] in line["target"]
+            assert "vocab_ref" not in line
         assert advanced_lesson["live_mission"] == {"available": False}
 
     def test_overlapping_cards_retry_only_the_higher_level_lesson(self):
         _, beginner, advanced = make_pair()
         self.client.force_authenticate(beginner)
 
-        def generate_content(*, learner, correction, word_count, needs_chat_extension, **kwargs):
+        def generate_content(*, learner, correction, word_count, advanced_chat, **kwargs):
             content = ai_mock.generate_user_lesson(
                 target_lang=learner["target_lang"], cefr_level=learner["cefr_level"],
-                word_count=word_count, needs_chat_extension=needs_chat_extension,
+                word_count=word_count, advanced_chat=advanced_chat,
             )
-            if needs_chat_extension and not correction:
+            if advanced_chat and not correction:
                 basic_cards = ai_mock.generate_user_lesson(target_lang=learner["target_lang"])["vocabulary"]
                 content["vocabulary"][-2:] = basic_cards[:2]
             return content, "mock"
@@ -279,7 +283,7 @@ class LessonGenerationTests(LessonAPITestCase):
                 content["vocabulary"][0].update(
                     example_target=example, example_native=translation, example_transliteration=transliteration,
                 )
-                content["chat_extension"][0].update(target=example, native=translation, transliteration=transliteration)
+                content["chat_turns"][0].update(target=example, native=translation, transliteration=transliteration)
             return content, model
 
         with patch("tutor.services.ai.lessons.generate_user_lesson", side_effect=generate_content) as generate:
@@ -287,7 +291,7 @@ class LessonGenerationTests(LessonAPITestCase):
 
         self.client.force_authenticate(advanced)
         lesson = self.client.get(detail_url(response.data["id"])).data["lesson"]
-        assert lesson["chat_practice"]["extension"]["target"] == example
+        assert lesson["chat_practice"]["turns"][0]["target"] == example
         assert lesson["vocabulary"][0]["example_target"] == example
         assert generate.call_count == 2
 
@@ -426,7 +430,7 @@ class LessonGenerationTests(LessonAPITestCase):
         assert [call.kwargs["dialogue_steps"] for call in generate.call_args_list] == [shared_steps, shared_steps]
         shared_chat = lesson.shared_json["chat_dialogue"]
         assert [call.kwargs["chat_dialogue"] for call in generate.call_args_list] == [shared_chat, shared_chat]
-        assert sorted(call.kwargs["needs_chat_extension"] for call in generate.call_args_list) == [False, True]
+        assert sorted(call.kwargs["advanced_chat"] for call in generate.call_args_list) == [False, True]
         assert sorted(call.kwargs["word_count"] for call in generate.call_args_list) == [4, 5]
         for part in lesson.participants.all():
             words = part.lesson_json["vocabulary"]

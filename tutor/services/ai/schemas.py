@@ -97,7 +97,7 @@ class LiveMission(LessonContent):
     hint: str
 
 
-class ChatExtension(LessonContent):
+class PersonalChatTurn(LessonContent):
     target: str
     native: str
     transliteration: str
@@ -111,7 +111,7 @@ class UserLesson(LessonContent):
     grammar: LessonGrammar
     vocabulary: list[LessonWord]
     drills: list[LessonDrill]
-    chat_extension: list[ChatExtension]
+    chat_turns: list[PersonalChatTurn]
     live_mission: LiveMission
     estimated_minutes: int
     cefr_level: str

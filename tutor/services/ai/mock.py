@@ -319,13 +319,14 @@ def generate_theme(**_ignored) -> dict:
 
 def generate_user_lesson(
     *, target_lang: str, word_count: int = 4, cefr_level: str = "A0.0",
-    known_words=(), script_literacy="none", needs_chat_extension=False, **_ignored,
+    known_words=(), script_literacy="none", advanced_chat=False, **_ignored,
 ) -> dict:
     is_uk = target_lang == "uk"
     known_keys = set(map(normalize_word, known_words))
-    word_pool = CAFE_ADVANCED_WORDS if needs_chat_extension else CAFE_WORDS
+    word_pool = CAFE_ADVANCED_WORDS if advanced_chat else CAFE_WORDS
 
     words = []
+    chat_turns = []
     for uk, ka, uk_latin, ka_latin, example_uk, example_ka, roman_uk, roman_ka in word_pool:
         target, native = (uk, ka) if is_uk else (ka, uk)
         if normalize_word(target) in known_keys:
@@ -338,6 +339,13 @@ def generate_user_lesson(
             "example_native": example_ka if is_uk else example_uk,
             "example_transliteration": (roman_uk if is_uk else roman_ka) if script_literacy == "none" else "",
         })
+        if advanced_chat and len(chat_turns) < 3:
+            chat_turns.append({
+                "target": words[-1]["example_target"],
+                "native": words[-1]["example_native"],
+                "transliteration": roman_uk if is_uk else roman_ka,
+                "vocab_ref": target,
+            })
         if len(words) == word_count:
             break
 
@@ -353,19 +361,10 @@ def generate_user_lesson(
     )
     for drill, answers in zip(drills, romanized):
         drill["accepted_transliterations"] = answers
-    extension = []
-    if needs_chat_extension and words:
+    if advanced_chat and words:
         card = words[0]
         word = next(word for word in word_pool if word[0 if is_uk else 1] == card["target"])
-        uk, ka, uk_latin, ka_latin, *_ = word
-        extension.append({
-            "target": f"Я теж хочу каву {uk}." if is_uk else f"მეც ყავა {ka} მინდა.",
-            "native": f"მეც ყავა {ka} მინდა." if is_uk else f"Я теж хочу каву {uk}.",
-            "transliteration": (
-                f"Ya tezh khochu kavu {uk_latin}." if is_uk else f"Mets qava {ka_latin} minda."
-            ),
-            "vocab_ref": uk if is_uk else ka,
-        })
+        _, _, uk_latin, ka_latin, *_ = word
         for drill in drills:
             drill["vocab_refs"] = [card["target"]]
         drills[0].update({
@@ -376,7 +375,7 @@ def generate_user_lesson(
             "explanation": "გამოიყენე ახალი ფრაზა შეკვეთის დასაზუსტებლად." if is_uk
             else "Уточни замовлення новою фразою з картки.",
             "accepted_answers": [card["example_target"], card["example_target"].rstrip(".?")],
-            "accepted_transliterations": [word[6 if is_uk else 7]],
+            "accepted_transliterations": [chat_turns[0]["transliteration"]],
         })
         drills[1].update({
             "prompt": (
@@ -407,7 +406,7 @@ def generate_user_lesson(
         "grammar": grammar,
         "vocabulary": words,
         "drills": drills,
-        "chat_extension": extension,
+        "chat_turns": chat_turns,
         "live_mission": dict(MOCK_MISSIONS[target_lang]),
         "estimated_minutes": 8,
         "cefr_level": cefr_level,
