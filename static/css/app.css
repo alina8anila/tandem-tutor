@@ -888,3 +888,36 @@ textarea.field__input {
   color: var(--accent);
   cursor: pointer;
 }
+
+.chat-practice,
+.chat-practice__turns,
+.chat-practice__line {
+  display: grid;
+  gap: 8px;
+}
+
+.chat-practice__turns {
+  margin: 0;
+  padding-inline-start: 1.75rem;
+  list-style-position: outside;
+}
+
+.chat-practice__turns li {
+  display: list-item;
+}
+
+.chat-practice__line {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  overflow-wrap: anywhere;
+}
+
+.chat-practice__line .btn {
+  min-height: 44px;
+  margin-top: 6px;
+}
+
+.chat-practice__status:empty {
+  margin: 0;
+}

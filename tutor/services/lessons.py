@@ -27,8 +27,8 @@ from tutor.services.level import parse_level
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "lesson-v5"
-SCHEMA_VERSION = "7"
+PROMPT_VERSION = "lesson-v8"
+SCHEMA_VERSION = "8"
 
 GENERATING_TIMEOUT = timedelta(minutes=10)
 ABANDON_AFTER = timedelta(days=7)
@@ -176,8 +176,8 @@ def _grammar_issues(grammar, script_literacy, language):
     issues = []
     explanation = grammar["explanation"]
     sentences = re.split(r"(?<=[.!?…])\s+", explanation)
-    if not grammar["title"] or not 4 <= len(sentences) <= 7 or not 40 <= len(explanation.split()) <= 160:
-        issues.append("Потрібні назва моделі й пояснення з 4–7 речень, 40–160 слів")
+    if not grammar["title"] or not 4 <= len(sentences) <= 8 or not 40 <= len(explanation.split()) <= 200:
+        issues.append("Потрібні назва моделі й пояснення з 4–8 речень, 40–200 слів")
     if not 1 <= len(grammar["ideas"]) <= 3 or not all(1 <= len(idea.split()) <= 25 for idea in grammar["ideas"]):
         issues.append("grammar.ideas має містити 1–3 короткі ідеї")
     if len(grammar["examples"]) != MAX_EXAMPLES:
@@ -187,17 +187,21 @@ def _grammar_issues(grammar, script_literacy, language):
     for example in grammar["examples"]:
         if not example["target"] or not example["native"]:
             issues.append("Кожен приклад має містити текст і переклад")
-        if not 3 <= len(example.get("note", "").split()) <= 35:
-            issues.append("Додай до кожного прикладу короткий граматичний коментар (3–35 слів)")
+        if not 3 <= len(example.get("note", "").split()) <= 45:
+            issues.append("Додай до кожного прикладу короткий граматичний коментар (3–45 слів)")
         if script_literacy == "none" and not example["transliteration"]:
             issues.append("Прикладам потрібна транслітерація")
-    teaching_text = [
-        grammar["title"], grammar["explanation"], *grammar["ideas"], *grammar["common_mistakes"],
-        *(example["native"] for example in grammar["examples"]),
-        *(example["note"] for example in grammar["examples"]),
+    teaching_fields = [
+        ("title", grammar["title"]),
+        ("explanation", explanation),
+        *((f"ideas[{i}]", text) for i, text in enumerate(grammar["ideas"])),
+        *((f"common_mistakes[{i}]", text) for i, text in enumerate(grammar["common_mistakes"])),
+        *((f"examples[{i}].{field}", example[field])
+          for i, example in enumerate(grammar["examples"]) for field in ("native", "note")),
     ]
-    if any(not _uses_teaching_script(text, language) for text in teaching_text):
-        issues.append(f"Граматика, опорні правила, типові помилки, переклади прикладів і коментарі мають бути рідною мовою учня ({language})")
+    invalid_fields = [field for field, text in teaching_fields if not _uses_teaching_script(text, language)]
+    if invalid_fields:
+        issues.append(f"Поля grammar мають бути рідною мовою учня ({language}): {', '.join(invalid_fields)}")
     return issues
 
 
@@ -210,7 +214,7 @@ def _drill_teaching_issues(drills, language):
     return []
 
 
-def validate_user_lesson(data, learner, word_count, known_words):
+def validate_user_lesson(data, learner, word_count, known_words, *, chat_dialogue, needs_chat_extension):
     issues = []
     level = learner["cefr_level"]
     ordinal = parse_level(level)
@@ -275,36 +279,76 @@ def validate_user_lesson(data, learner, word_count, known_words):
 
     target_texts = [example["target"] for example in grammar["examples"]]
     target_texts += [word["example_target"] for word in words]
-    max_words, max_sentences = 28, 2
+    max_words, max_sentences = 32, 2
     if ordinal is None or ordinal < parse_level("A2.0"):
         max_words, max_sentences = 8, 1
     elif ordinal < parse_level("B1.0"):
-        max_words, max_sentences = 14, 1
+        max_words, max_sentences = 18, 2
     if any(
         len(value.split()) > max_words or len(re.split(r"(?<=[.!?…])\s+", value)) > max_sentences
         for value in target_texts
     ):
         issues.append(f"Цільові приклади для {level}: до {max_words} слів і {max_sentences} речень")
+    extension = data["chat_extension"]
+    if len(extension) != int(needs_chat_extension):
+        issues.append(
+            "chat_extension: потрібна одна додаткова репліка для учня з вищим рівнем"
+            if needs_chat_extension else "chat_extension має бути порожнім"
+        )
+    elif extension:
+        line = extension[0]
+        target_language = learner["target_lang"]
+        phrase = checks.normalize_answer(line["vocab_ref"], target_language)
+        message = checks.normalize_answer(line["target"], target_language)
+
+        def contains_phrase(text):
+            return f" {phrase} " in f" {text} "
+
+        if (
+            not phrase or normalize_word(line["vocab_ref"]) not in keys or not contains_phrase(message)
+            or any(contains_phrase(checks.normalize_answer(turn[target_language], target_language)) for turn in chat_dialogue)
+        ):
+            issues.append("Додаткова репліка має містити нову фразу з карток, якої немає в базовому діалозі")
+        if not (
+            1 <= len(line["target"].split()) <= max_words
+            and len(re.split(r"(?<=[.!?…])\s+", line["target"])) <= max_sentences
+            and _uses_teaching_script(line["target"], target_language)
+            and _uses_teaching_script(line["native"], language)
+        ):
+            issues.append(f"Потрібна двомовна репліка для чату до {max_words} слів і {max_sentences} речень")
+        if requires_translit and not checks.is_romanized(line["transliteration"]):
+            issues.append("Додатковій репліці потрібна транслітерація")
     return list(dict.fromkeys(issues))
 
 
-def _generate_one(*, learner, known_words, **context):
-    word_count = word_count_for_level(learner["cefr_level"])
-    issues = []
-    for _ in range(2):
+def _generate_one(*, learner, known_words, word_count, issues=(), attempts=2, **context):
+    for _ in range(attempts):
         try:
             raw, model = ai_lessons.generate_user_lesson(
                 learner=learner, known_words=known_words, word_count=word_count,
                 correction="; ".join(issues), **context,
             )
             data = UserLesson.model_validate(raw).model_dump()
-            issues = validate_user_lesson(data, learner, word_count, known_words)
+            issues = validate_user_lesson(
+                data, learner, word_count, known_words,
+                chat_dialogue=context["chat_dialogue"], needs_chat_extension=context["needs_chat_extension"],
+            )
         except (ai_client.AIContentError, ValidationError) as exc:
             issues = [str(exc) if isinstance(exc, ai_client.AIContentError) else ai_client.validation_message(exc)]
         if not issues:
             data["estimated_minutes"] = max(MIN_MINUTES, min(MAX_MINUTES, data["estimated_minutes"]))
             return data, model
     raise LessonContentError(issues)
+
+
+def _shared_vocabulary(advanced_words, beginner_words):
+    beginner_targets = {normalize_word(word["target"]) for word in beginner_words}
+    beginner_translations = {normalize_word(word["native"]) for word in beginner_words}
+    return [
+        word["target"] for word in advanced_words
+        if normalize_word(word["target"]) in beginner_translations
+        or normalize_word(word["native"]) in beginner_targets
+    ]
 
 
 def _save_vocabulary(user, words: list[dict]) -> None:
@@ -333,6 +377,21 @@ def _save_vocabulary(user, words: list[dict]) -> None:
         Vocabulary.objects.bulk_create(payload, ignore_conflicts=True)
 
 
+def _valid_chat_dialogue(turns):
+    if len(turns) != 3:
+        return False
+    for language in ("uk", "ka"):
+        lines = [turn[language] for turn in turns]
+        if len(set(lines)) != 3 or not all(
+            1 <= len(line.split()) <= 10 and _uses_teaching_script(line, language)
+            for line in lines
+        ):
+            return False
+        if not all(checks.is_romanized(turn[f"{language}_transliteration"]) for turn in turns):
+            return False
+    return True
+
+
 def _build(lesson_id, member_ids):
     lesson = Lesson.objects.select_related("room").get(pk=lesson_id)
     if lesson.status != Lesson.Status.GENERATING:
@@ -358,31 +417,59 @@ def _build(lesson_id, member_ids):
             theme.get(field, "").strip() for field in ("topic_uk", "topic_ka", "mission_context")
         )
         dialogue_steps = [step.strip() for step in theme.get("dialogue_steps", [])]
+        chat_dialogue = theme.get("chat_dialogue", [])
         if (
             all(1 <= len(topic.split()) <= 8 for topic in (topic_uk, topic_ka))
             and mission_context
             and len(dialogue_steps) == 3
             and all(3 <= len(step.split()) <= 25 for step in dialogue_steps)
+            and _valid_chat_dialogue(chat_dialogue)
         ):
             break
-        correction = "Потрібні назви теми до 8 слів, контекст місії та три кроки діалогу по 3–25 слів"
+        correction = (
+            "Потрібні назви теми до 8 слів, контекст місії, три кроки діалогу "
+            "й три різні двомовні повідомлення до 10 слів із транслітерацією"
+        )
     else:
         raise LessonContentError([correction])
 
-    def run(learner):
+    levels = [parse_level(learner["cefr_level"]) or 0 for learner in learners]
+
+    def run(index, **retry):
+        learner, partner = learners[index], learners[1 - index]
         is_uk = learner["target_lang"] == "uk"
+        is_advanced = levels[index] > levels[1 - index]
+        word_count = word_count_for_level(learner["cefr_level"])
+        if is_advanced:
+            word_count = max(word_count, word_count_for_level(partner["cefr_level"]) + 1)
         return _generate_one(
             learner=learner,
             topic_target=topic_uk if is_uk else topic_ka,
             topic_native=topic_ka if is_uk else topic_uk,
             mission_context=mission_context,
             dialogue_steps=dialogue_steps,
+            chat_dialogue=chat_dialogue,
+            partner_level=partner["cefr_level"],
+            needs_chat_extension=is_advanced,
             known_words=known_map[learner["id"]],
+            word_count=word_count,
             recent_topics=recent,
+            **retry,
         )
 
     with ThreadPoolExecutor(max_workers=len(members)) as pool:
-        results = list(pool.map(run, learners))
+        results = list(pool.map(run, range(len(members))))
+
+    if levels[0] != levels[1]:
+        advanced_index = levels.index(max(levels))
+        beginner_words = results[1 - advanced_index][0]["vocabulary"]
+        if len(_shared_vocabulary(results[advanced_index][0]["vocabulary"], beginner_words)) > 1:
+            words_to_avoid = ", ".join(word["native"] for word in beginner_words)
+            results[advanced_index] = run(advanced_index, attempts=1, issues=[
+                f"Для окремого складнішого словника заміни перетин із картками партнера. Його картки у перекладі: {words_to_avoid}"
+            ])
+            if len(_shared_vocabulary(results[advanced_index][0]["vocabulary"], beginner_words)) > 1:
+                raise LessonContentError(["Словники учнів різного рівня мають відрізнятися за змістом"])
 
     with transaction.atomic():
         updated = Lesson.objects.filter(pk=lesson_id, status=Lesson.Status.GENERATING).update(
@@ -391,6 +478,7 @@ def _build(lesson_id, member_ids):
                 "topic": {"uk": topic_uk, "ka": topic_ka},
                 "mission_context": mission_context,
                 "dialogue_steps": dialogue_steps,
+                "chat_dialogue": chat_dialogue,
             },
             ai_model=results[0][1],
             status=Lesson.Status.READY,
@@ -612,6 +700,30 @@ def _drills_for_client(drills: list[dict]) -> list[dict]:
     ]
 
 
+def _chat_for_client(lesson, user, content):
+    target = user.target_lang
+    native = user.native_lang
+    show_transliteration = user.script_literacy != "fluent"
+    turns = [
+        {
+            "target": turn[target],
+            "native": turn[native],
+            "transliteration": turn[f"{target}_transliteration"] if show_transliteration else "",
+        }
+        for turn in (lesson.shared_json or {}).get("chat_dialogue", [])
+    ]
+    own_extension = content.get("chat_extension") or []
+    extension = None
+    if own_extension:
+        line = own_extension[0]
+        extension = {
+            "target": line["target"],
+            "native": line["native"],
+            "transliteration": line["transliteration"] if show_transliteration else "",
+        }
+    return {"turns": turns, "extension": extension}
+
+
 def lesson_payload(lesson: Lesson, user) -> dict:
     if lesson.status in (Lesson.Status.GENERATING, Lesson.Status.FAILED, Lesson.Status.ABANDONED):
         return {
@@ -657,6 +769,7 @@ def lesson_payload(lesson: Lesson, user) -> dict:
         "vocabulary": content.get("vocabulary") or [],
         "drills": _drills_for_client(drills),
         "live_mission": {"available": False},
+        "chat_practice": _chat_for_client(lesson, user, content),
         "estimated_minutes": content.get("estimated_minutes", 8),
         "level_before": participant.level_before,
         "practice_round": participant.practice_round,

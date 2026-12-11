@@ -1,5 +1,8 @@
 export const lessonCopy = {
   en: {
+    chat: "Try it in your chat", chatLead: "Copy a line into your chat. Take turns replying in the languages you’re learning.",
+    chatExtension: "Continue the conversation",
+    copyLine: "Copy line", copiedLine: "Copied", copyLineError: "Couldn’t copy the line.",
     spellingRule: "The original script earns 1 point. Correct transliteration earns ½ point.",
     partialCredit: "½ point for a correct transliteration",
     points: (earned, total) => `First-try points: ${earned} / ${total}`,
@@ -23,6 +26,9 @@ export const lessonCopy = {
     fill_gap: "Fill in the blank", translate_to_native: "Translate into your native language",
   },
   uk: {
+    chat: "Спробуйте у своєму чаті", chatLead: "Скопіюй репліку у ваш чат. Відповідайте по черзі, кожен мовою, яку вчить.",
+    chatExtension: "Продовж розмову",
+    copyLine: "Скопіювати репліку", copiedLine: "Скопійовано", copyLineError: "Не вдалося скопіювати репліку.",
     spellingRule: "Відповідь оригінальним письмом дає 1 бал, правильна транскрипція латиницею — ½ бала.",
     partialCredit: "½ бала за правильну транскрипцію",
     points: (earned, total) => `Бали з першої спроби: ${earned} / ${total}`,
@@ -46,6 +52,9 @@ export const lessonCopy = {
     fill_gap: "Заповни пропуск", translate_to_native: "Переклад рідною мовою",
   },
   ka: {
+    chat: "სცადეთ თქვენს ჩატში", chatLead: "დააკოპირე ფრაზა თქვენს ჩატში. უპასუხეთ მორიგეობით, თითოეულმა იმ ენაზე, რომელსაც სწავლობს.",
+    chatExtension: "გააგრძელე საუბარი",
+    copyLine: "ფრაზის კოპირება", copiedLine: "დაკოპირდა", copyLineError: "ფრაზა ვერ დაკოპირდა.",
     spellingRule: "ორიგინალური დამწერლობით სწორი პასუხი 1 ქულაა, ლათინური ტრანსკრიფციით — ½ ქულა.",
     partialCredit: "½ ქულა სწორი ტრანსკრიფციისთვის",
     points: (earned, total) => `ქულები პირველივე ცდაზე: ${earned} / ${total}`,

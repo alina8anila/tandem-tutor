@@ -1,11 +1,14 @@
 """Стан-машина калібрування: сесія, кроки, збереження профілю."""
 
 import logging
+import re
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from tutor.models import CalibrationSession, Vocabulary, normalize_word
+from tutor.services import adaptive_calibration
+from tutor.services.checks import is_romanized
 from tutor.services.ai import client as ai_client
 from tutor.services.ai import calibration as ai_calibration
 from tutor.services.ai.phrases import (
@@ -19,8 +22,8 @@ from tutor.services.level import MAX_CALIBRATION_LEVEL, clamp_level
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "cal-v1"
-TOTAL_STEPS = 3
+PROMPT_VERSION = "cal-v2"
+LEGACY_TOTAL_STEPS = 3
 MAX_ANSWER_LENGTH = 2000
 MAX_KNOWN_WORDS = 50
 
@@ -48,6 +51,12 @@ def start_session(user) -> tuple[CalibrationSession, bool]:
         .first()
     )
     if active:
+        if active.prompt_version != PROMPT_VERSION and active.step == 1 and not active.answers:
+            CalibrationSession.objects.filter(
+                pk=active.pk, status=CalibrationSession.Status.IN_PROGRESS,
+                prompt_version=active.prompt_version, step=1, answers=[], questions=[],
+            ).update(prompt_version=PROMPT_VERSION)
+            active.refresh_from_db()
         return active, False
 
     try:
@@ -75,7 +84,9 @@ def get_session(user, session_id) -> CalibrationSession:
     return session
 
 
+@transaction.atomic
 def restart_session(session: CalibrationSession) -> CalibrationSession:
+    session = CalibrationSession.objects.select_for_update().get(pk=session.pk)
     if session.status == CalibrationSession.Status.COMPLETED:
         raise CalibrationError("Сесія вже завершена — почни нове калібрування")
     session.status = CalibrationSession.Status.IN_PROGRESS
@@ -158,12 +169,12 @@ def _prepare_step3(session: CalibrationSession) -> None:
     )
 
 
-def submit_answers(session: CalibrationSession, answers: list) -> CalibrationSession:
-    if session.status != CalibrationSession.Status.IN_PROGRESS:
-        raise CalibrationError("Сесія вже завершена")
-
+def submit_answers(session: CalibrationSession, answers: list, expected_step=None) -> CalibrationSession:
     step = session.step
-    expected = STEP_FIELDS[step]
+    adaptive = session.prompt_version == PROMPT_VERSION
+    expected = 1 if adaptive else STEP_FIELDS.get(expected_step or step)
+    if expected is None:
+        raise CalibrationError("Запитання вже змінилося.", status=409, code="calibration_step_changed")
     if not isinstance(answers, list) or len(answers) != expected:
         raise CalibrationError(f"Потрібно відповідей: {expected}")
 
@@ -176,22 +187,115 @@ def submit_answers(session: CalibrationSession, answers: list) -> CalibrationSes
             )
         cleaned.append(text)
 
+    if expected_step is not None and (
+        expected_step != step or session.status != CalibrationSession.Status.IN_PROGRESS
+    ):
+        if _answers_by_step(session).get(expected_step) == cleaned:
+            return session
+        raise CalibrationError("Запитання вже змінилося.", status=409, code="calibration_step_changed")
+
+    if session.status != CalibrationSession.Status.IN_PROGRESS:
+        raise CalibrationError("Сесія вже завершена")
+    if adaptive:
+        return _submit_adaptive(session, cleaned)
+
     session.answers = [
         entry for entry in (session.answers or []) if entry.get("step") != step
     ] + [{"step": step, "answers": cleaned}]
     session.answers.sort(key=lambda entry: entry.get("step", 0))
 
-    if step < TOTAL_STEPS:
+    if step < LEGACY_TOTAL_STEPS:
         session.step = step + 1
         if session.step == 2:
             _prepare_step2(session)
         elif session.step == 3:
             _prepare_step3(session)
-        session.save(update_fields=["answers", "step", "questions", "ai_model"])
+        updated = CalibrationSession.objects.filter(
+            pk=session.pk, prompt_version=session.prompt_version,
+            step=step, status=CalibrationSession.Status.IN_PROGRESS,
+        ).update(
+            answers=session.answers, step=session.step,
+            questions=session.questions, ai_model=session.ai_model,
+        )
+        if not updated:
+            raise CalibrationError("Запитання вже змінилося.", status=409, code="calibration_step_changed")
         return session
 
     _complete(session)
     return session
+
+
+def _submit_adaptive(session, cleaned):
+    step = session.step
+    previous_answers = session.answers
+    entry = {"step": step, "answers": cleaned}
+    questions = list(session.questions)
+    if step > 1:
+        entry["correct"] = adaptive_calibration.grade(session.user, questions[-1], cleaned[0])
+    answers = [*previous_answers, entry]
+    if step < adaptive_calibration.TOTAL_STEPS:
+        questions.append(adaptive_calibration.next_question(questions, step + 1, entry.get("correct"), session.user))
+        final = None
+    else:
+        final = _adaptive_result(session.user, answers, questions)
+
+    with transaction.atomic():
+        current = CalibrationSession.objects.select_for_update().get(pk=session.pk)
+        if current.step != step or current.status != CalibrationSession.Status.IN_PROGRESS or current.answers != previous_answers:
+            if _answers_by_step(current).get(step) == cleaned:
+                return current
+            raise CalibrationError("Запитання вже змінилося.", status=409, code="calibration_step_changed")
+
+        current.answers = answers
+        current.questions = questions
+        if final is None:
+            current.step += 1
+            current.save(update_fields=["answers", "questions", "step"])
+        else:
+            current.save(update_fields=["answers"])
+            _persist_result(current, *final)
+    return current
+
+
+def _adaptive_result(user, answers, questions):
+    transcript = [
+        {"band": question["band"], "direction": question["direction"], "correct": entry["correct"]}
+        for question, entry in zip(questions, answers[1:], strict=True)
+    ]
+    level = adaptive_calibration.placement_level(transcript)
+    language = teaching_language(user.native_lang)
+    result = _local_result(language)
+    result["cefr_level"] = level
+    if not any(any(entry["answers"]) for entry in answers):
+        return result, ""
+
+    copy = calibration_copy(language)
+    result["placement_notes"] = ""
+    result["starting_focus"] = copy["adaptive_focus"][level[:2]]
+    result["recommended_topic"] = copy["adaptive_topic"][level[:2]]
+    known_text = [
+        part.strip()
+        for answer in answers[0]["answers"]
+        for part in re.split(r"[,;.!?\n]+", answer)
+        if uses_teaching_script(part, user.target_lang)
+        and not any(is_romanized(char) for char in part)
+    ]
+    if not known_text:
+        return result, ""
+    try:
+        raw, model = ai_calibration.evaluate(
+            answers_by_step={1: known_text}, phrases=[], source=None,
+            target_lang=user.target_lang, native_lang=user.native_lang,
+            explanation_lang=language, script_literacy=user.script_literacy,
+            placement=level, transcript=transcript,
+        )
+    except ai_client.AIError:
+        logger.warning("Adaptive calibration recommendations unavailable")
+        return result, ""
+
+    result = _normalize_result(raw, language, defaults=result)
+    result["cefr_level"] = level
+    return result, model
 
 
 def _local_result(language) -> dict:
@@ -205,7 +309,7 @@ def _local_result(language) -> dict:
     }
 
 
-def _normalize_result(raw: dict, language) -> dict:
+def _normalize_result(raw: dict, language, defaults=None) -> dict:
     words = []
     seen = set()
     for item in raw.get("known_words") or []:
@@ -226,7 +330,7 @@ def _normalize_result(raw: dict, language) -> dict:
         if len(words) == MAX_KNOWN_WORDS:
             break
 
-    copy = calibration_copy(language)
+    defaults = defaults or calibration_copy(language)
 
     def localized_field(key, default):
         text = str(raw.get(key) or "").strip()
@@ -237,8 +341,8 @@ def _normalize_result(raw: dict, language) -> dict:
             str(raw.get("cefr_level") or ""), maximum=MAX_CALIBRATION_LEVEL
         ),
         "known_words": words,
-        "starting_focus": localized_field("starting_focus", copy["starting_focus"]),
-        "recommended_topic": localized_field("recommended_topic", copy["recommended_topic"]),
+        "starting_focus": localized_field("starting_focus", defaults["starting_focus"]),
+        "recommended_topic": localized_field("recommended_topic", defaults["recommended_topic"]),
         "placement_notes": localized_field("placement_notes", ""),
     }
 
@@ -347,43 +451,56 @@ def session_payload(session: CalibrationSession) -> dict:
     in_progress = session.status == CalibrationSession.Status.IN_PROGRESS
     step = session.step if in_progress else None
 
+    adaptive = session.prompt_version == PROMPT_VERSION
+    total = adaptive_calibration.TOTAL_STEPS if adaptive else LEGACY_TOTAL_STEPS
     phrases = []
     source = None
-    if step == 2:
-        phrases = [
-            {
-                "text": item.get("text", ""),
-                "translation": item.get("translation", ""),
-                "transliteration": item.get("transliteration", ""),
-            }
-            for item in (session.questions or [])
-            if item.get("step") == 2
-        ]
-    elif step == 3:
-        entry = next(
-            (item for item in (session.questions or []) if item.get("step") == 3),
-            None,
-        )
-        if entry:
-            source = {
-                "text": entry.get("text", ""),
-                "hint": entry.get("translation", ""),
-            }
-
-    copy = calibration_copy(session.user.native_lang)
     prompt = None
-    if in_progress:
+    copy = calibration_copy(session.user.native_lang)
+
+    if adaptive and in_progress:
+        prompt = {"title": f"{copy['step']} {step}", "text": copy["prompts"][0], "fields": 1}
+        if step > 1:
+            question = session.questions[-1]
+            direction = question["direction"]
+            reading = direction == "translate_to_native"
+            prompt.update(
+                direction=direction,
+                text=copy["read_prompt"] if reading else copy["prompts"][2],
+                difficulty=adaptive_calibration.BANDS[question["band"]],
+            )
+            if reading:
+                phrases = [{"text": question["text"]}]
+                if session.user.script_literacy != "fluent":
+                    phrases[0]["transliteration"] = question["transliteration"]
+            else:
+                source = {"text": question["text"]}
+    elif in_progress:
         prompt = {
             "title": f"{copy['step']} {step}",
             "text": copy["prompts"][step - 1],
             "fields": STEP_FIELDS[step],
         }
+        if step == 2:
+            phrases = [
+                {
+                    "text": item.get("text", ""),
+                    "translation": item.get("translation", ""),
+                    "transliteration": item.get("transliteration", ""),
+                }
+                for item in (session.questions or []) if item.get("step") == 2
+            ]
+        elif step == 3:
+            entry = next((item for item in session.questions if item.get("step") == 3), None)
+            if entry:
+                source = {"text": entry.get("text", ""), "hint": entry.get("translation", "")}
 
     return {
         "id": str(session.id),
         "status": session.status,
         "step": session.step,
-        "progress": {"current": session.step, "total": TOTAL_STEPS},
+        "adaptive": adaptive,
+        "progress": {"current": session.step, "total": total},
         "intro": copy["intro"],
         "prompt": prompt,
         "phrases": phrases,

@@ -94,7 +94,27 @@ MOCK_THEME = {
     "dialogue_steps": [
         "Запитай партнера, що він хоче замовити.",
         "Назви напій, який хочеш замовити.",
-        "Уточни замовлення співрозмовника або подякуй за відповідь.",
+        "Запитай, що хоче замовити співрозмовник.",
+    ],
+    "chat_dialogue": [
+        {
+            "uk": "Що ти хочеш замовити?",
+            "ka": "რის შეკვეთა გინდა?",
+            "uk_transliteration": "Shcho ty khochesh zamovyty?",
+            "ka_transliteration": "Ris shekveta ginda?",
+        },
+        {
+            "uk": "Я хочу каву.",
+            "ka": "მე ყავა მინდა.",
+            "uk_transliteration": "Ya khochu kavu.",
+            "ka_transliteration": "Me qava minda.",
+        },
+        {
+            "uk": "А ти що хочеш?",
+            "ka": "შენ რა გინდა?",
+            "uk_transliteration": "A ty shcho khochesh?",
+            "ka_transliteration": "Shen ra ginda?",
+        },
     ],
 }
 
@@ -111,6 +131,34 @@ CAFE_WORDS = [
     ("молоко", "რძე", "moloko", "rdze", "Я хочу молоко.", "მე მინდა რძე.", "Ya khochu moloko.", "Me minda rdze."),
 ]
 
+CAFE_ADVANCED_WORDS = (
+    ("з собою", "წასაღებად", "z soboiu", "tsasaghebad",
+     "Хочеш каву з собою?", "ყავა წასაღებად გინდა?",
+     "Khochesh kavu z soboiu?", "Qava tsasaghebad ginda?"),
+    ("без цукру", "უშაქროდ", "bez tsukru", "ushaqrod",
+     "Мені каву без цукру.", "ყავა უშაქროდ მინდა.",
+     "Meni kavu bez tsukru.", "Qava ushaqrod minda."),
+    ("з вівсяним молоком", "შვრიის რძით", "z vivsianym molokom", "shvriis rdzit",
+     "Можна каву з вівсяним молоком?", "შეიძლება ყავა შვრიის რძით?",
+     "Mozhna kavu z vivsianym molokom?", "Sheidzleba qava shvriis rdzit?"),
+    ("без кофеїну", "უკოფეინო", "bez kofeinu", "ukopeino",
+     "У вас є кава без кофеїну?", "უკოფეინო ყავა გაქვთ?",
+     "U vas ye kava bez kofeinu?", "Ukopeino qava gaqvt?"),
+    ("з корицею", "დარიჩინით", "z korytseiu", "darichinit",
+     "Хочу каву з корицею.", "ყავა დარიჩინით მინდა.",
+     "Khochu kavu z korytseiu.", "Qava darichinit minda."),
+    ("без льоду", "ყინულის გარეშე", "bez lodu", "qinulis gareshe",
+     "Можна каву без льоду?", "შეიძლება ყავა ყინულის გარეშე?",
+     "Mozhna kavu bez lodu?", "Sheidzleba qava qinulis gareshe?"),
+    ("з карамельним сиропом", "კარამელის სიროფით", "z karamelnym syropom", "karamelis siropit",
+     "Хочу каву з карамельним сиропом.", "ყავა კარამელის სიროფით მინდა.",
+     "Khochu kavu z karamelnym syropom.", "Qava karamelis siropit minda."),
+    ("з подвійною порцією еспресо", "ესპრესოს ორმაგი პორციით",
+     "z podviinoiu portsiieiu espreso", "espresos ormagi porsiit",
+     "Хочу каву з подвійною порцією еспресо.", "ყავა ესპრესოს ორმაგი პორციით მინდა.",
+     "Khochu kavu z podviinoiu portsiieiu espreso.", "Qava espresos ormagi porsiit minda."),
+)
+
 MOCK_GRAMMAR = {
     "uk": {
         "title": "როგორ შევუკვეთოთ უკრაინულად: «Я хочу» + არსებითი სახელი",
@@ -119,7 +167,10 @@ MOCK_GRAMMAR = {
             "ამის შემდეგ დაასახელე სასმელი ან კერძი. "
             "უკრაინულში ამ ადგილას ბევრ მდედრობით არსებით სახელს დაბოლოება ეცვლება: «кава» ხდება «каву», ხოლო «вода» — «воду». "
             "ზოგი სიტყვა, მაგალითად «меню», ფორმას ინარჩუნებს. "
-            "თავაზიანი თხოვნისთვის ფრაზის ბოლოს დაამატე «будь ласка» და გამოყავი მძიმით."
+            "თავაზიანი თხოვნისთვის ფრაზის ბოლოს დაამატე «будь ласка» და გამოყავი მძიმით. "
+            "ჯერ თქვი «Я хочу», შემდეგ დაამატე «каву» და ბოლოს, თუ გინდა, თქვი «будь ласка». "
+            "თუ ყავის ნაცვლად წყალი გინდა, იმავე წინადადებაში მხოლოდ «каву» შეცვალე «воду»-თი. "
+            "შეამოწმე, რომ ახალი სასმელის ფორმა აირჩიე და წინადადების დანარჩენი ნაწილები შეინარჩუნე."
         ),
         "ideas": ["«Я хочу» + სასურველი ნივთი.", "«кава → каву», მაგრამ «меню → меню»."],
         "examples": [
@@ -139,7 +190,10 @@ MOCK_GRAMMAR = {
             "Почни з «მე მინდა», що означає «я хочу», і назви страву або напій. "
             "Слово «მე» позначає «я», його можна пропустити, бо форма «მინდა» вже показує, хто хоче. "
             "У наших прикладах назви страв і напоїв зберігають словникову форму. "
-            "Наприкінці можна додати «გთხოვთ», щоб зробити прохання ввічливішим."
+            "Наприкінці можна додати «გთხოვთ», щоб зробити прохання ввічливішим. "
+            "Щоб замовити каву, склади разом «მე მინდა» і «ყავა», а тоді прочитай готову репліку вголос. "
+            "Якщо передумала й хочеш воду, підстав «წყალი» замість «ყავა». "
+            "Перевір, чи в репліці є форма «მინდა» та назва саме того напою, який хочеш замовити."
         ),
         "ideas": ["«მე მინდა» + що саме хочеш.", "Для ввічливого прохання додай «გთხოვთ» наприкінці."],
         "examples": [
@@ -159,10 +213,10 @@ MOCK_DRILLS = {
         {
             "id": "d1",
             "type": "translate_to_target",
-            "prompt": "თარგმნე უკრაინულად: «მე მინდა ყავა.»",
+            "prompt": "კაფეში პარტნიორი გეკითხება, რას დალევ. უპასუხე უკრაინულად: «მე მინდა ყავა.»",
             "hint": "დაიწყე «Я хочу»-თი და დააკვირდი სასმელის სახელის დაბოლოებას.",
             "accepted_answers": ["я хочу каву", "хочу каву", "я хочу каву будь ласка"],
-            "explanation": "«хочу»-ს შემდეგ «кава» იცვლის დაბოლოებას და იწერება «каву».",
+            "explanation": "დაიწყე სიტყვებით «Я хочу» და შემდეგ დაასახელე სასმელი. «хочу»-ს შემდეგ «кава» იცვლის დაბოლოებას და იწერება «каву».",
             "vocab_refs": ["я хочу", "кава"],
         },
         {
@@ -188,10 +242,10 @@ MOCK_DRILLS = {
         {
             "id": "d1",
             "type": "translate_to_target",
-            "prompt": "Переклади грузинською: «Я хочу каву.»",
+            "prompt": "Ви з партнером обираєте напої в кафе. Відповідай грузинською: «Я хочу каву.»",
             "hint": "Почни з моделі «я хочу», а назву напою візьми зі словника.",
             "accepted_answers": ["მე მინდა ყავა", "მინდა ყავა", "მე მინდა ყავა გთხოვთ"],
-            "explanation": "«მე მინდა» означає «я хочу», а назва напою «ყავა» зберігає словникову форму.",
+            "explanation": "Почни з «მე მინდა», щоб сказати «я хочу». Потім назви напій «ყავა», який у цій репліці зберігає словникову форму.",
             "vocab_refs": ["მე მინდა", "ყავა"],
         },
         {
@@ -237,12 +291,14 @@ def generate_theme(**_ignored) -> dict:
 
 def generate_user_lesson(
     *, target_lang: str, word_count: int = 4, cefr_level: str = "A0.0",
-    known_words=(), script_literacy="none", **_ignored,
+    known_words=(), script_literacy="none", needs_chat_extension=False, **_ignored,
 ) -> dict:
     is_uk = target_lang == "uk"
     known_keys = set(map(normalize_word, known_words))
+    word_pool = CAFE_ADVANCED_WORDS if needs_chat_extension else CAFE_WORDS
+
     words = []
-    for uk, ka, uk_latin, ka_latin, example_uk, example_ka, roman_uk, roman_ka in CAFE_WORDS:
+    for uk, ka, uk_latin, ka_latin, example_uk, example_ka, roman_uk, roman_ka in word_pool:
         target, native = (uk, ka) if is_uk else (ka, uk)
         if normalize_word(target) in known_keys:
             continue
@@ -269,6 +325,53 @@ def generate_user_lesson(
     )
     for drill, answers in zip(drills, romanized):
         drill["accepted_transliterations"] = answers
+    extension = []
+    if needs_chat_extension and words:
+        card = words[0]
+        word = next(word for word in word_pool if word[0 if is_uk else 1] == card["target"])
+        uk, ka, uk_latin, ka_latin, *_ = word
+        extension.append({
+            "target": f"Я теж хочу каву {uk}." if is_uk else f"მეც ყავა {ka} მინდა.",
+            "native": f"მეც ყავა {ka} მინდა." if is_uk else f"Я теж хочу каву {uk}.",
+            "transliteration": (
+                f"Ya tezh khochu kavu {uk_latin}." if is_uk else f"Mets qava {ka_latin} minda."
+            ),
+            "vocab_ref": uk if is_uk else ka,
+        })
+        for drill in drills:
+            drill["vocab_refs"] = [card["target"]]
+        drills[0].update({
+            "prompt": f"თარგმნე უკრაინულად: «{card['example_native']}»" if is_uk
+            else f"Переклади грузинською: «{card['example_native']}»",
+            "hint": "გაიხსენე, რა დეტალი უნდა დაამატო შეკვეთას." if is_uk
+            else "Згадай, яку деталь треба додати до замовлення.",
+            "explanation": "გამოიყენე ახალი ფრაზა შეკვეთის დასაზუსტებლად." if is_uk
+            else "Уточни замовлення новою фразою з картки.",
+            "accepted_answers": [card["example_target"], card["example_target"].rstrip(".?")],
+            "accepted_transliterations": [word[6 if is_uk else 7]],
+        })
+        drills[1].update({
+            "prompt": (
+                'შეავსე გამოტოვებული ადგილი შეკვეთის დეტალით: '
+                if is_uk else "Заповни пропуск деталлю замовлення: "
+            ) + f"«{card['example_target'].replace(card['target'], '___')}»",
+            "hint": f"რას ნიშნავს «{card['native']}»?" if is_uk else f"Як сказати «{card['native']}»?",
+            "explanation": "ახალი ფრაზა შეკვეთის დეტალს აღწერს." if is_uk
+            else "Ця фраза описує деталь замовлення.",
+            "accepted_answers": [card["target"], card["target"] + "."],
+            "accepted_transliterations": [card["transliteration"]],
+            "transliteration": card["example_transliteration"].replace(card["transliteration"], "___"),
+        })
+        drills[2].update({
+            "prompt": f"თარგმნე ქართულად: «{card['target']}»" if is_uk
+            else f"Переклади українською: «{card['target']}»",
+            "hint": "გაიხსენე ახალი ფრაზის მნიშვნელობა." if is_uk else "Згадай значення нової фрази.",
+            "explanation": f"ამ ფრაზის თარგმანია «{card['native']}»." if is_uk
+            else f"Ця фраза означає «{card['native']}».",
+            "accepted_answers": [card["native"], card["native"] + "."],
+            "accepted_transliterations": [ka_latin if is_uk else uk_latin],
+            "transliteration": card["transliteration"] if script_literacy == "none" else "",
+        })
     return {
         "topic_target": MOCK_THEME[f"topic_{target_lang}"],
         "topic_native": MOCK_THEME["topic_ka" if is_uk else "topic_uk"],
@@ -276,6 +379,7 @@ def generate_user_lesson(
         "grammar": grammar,
         "vocabulary": words,
         "drills": drills,
+        "chat_extension": extension,
         "live_mission": dict(MOCK_MISSIONS[target_lang]),
         "estimated_minutes": 8,
         "cefr_level": cefr_level,

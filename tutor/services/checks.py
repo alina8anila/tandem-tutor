@@ -136,8 +136,8 @@ def _close_enough(answer: str, candidate: str) -> bool:
     return levenshtein(answer, candidate) <= threshold
 
 
-def local_match(drill: dict, answer: str, target_lang: str) -> dict | None:
-    """Локальний збіг. Неточний запис латинкою оцінює Gemini."""
+def local_match(drill: dict, answer: str, target_lang: str, *, fuzzy_transliteration=False) -> dict | None:
+    """Локальний збіг. Для калібрування можна врахувати друкарські помилки в латинці."""
     normalized = normalize_answer(answer, target_lang)
     if not normalized:
         return None
@@ -147,9 +147,14 @@ def local_match(drill: dict, answer: str, target_lang: str) -> dict | None:
         romanized_candidates = set(drill.get("accepted_transliterations") or [])
         for candidate in candidates:
             romanized_candidates.update(_romanizations(normalize_answer(candidate, target_lang), target_lang))
-        matched = any(
-            normal_roman == _normalize_romanized(candidate, target_lang)
-            for candidate in romanized_candidates
+        romanized_candidates = {
+            _normalize_romanized(candidate, target_lang) for candidate in romanized_candidates
+        }
+        matched = normal_roman in romanized_candidates or (
+            fuzzy_transliteration and any(
+                len(candidate.replace(" ", "")) >= 5 and _close_enough(normal_roman, candidate)
+                for candidate in romanized_candidates
+            )
         )
     else:
         matched = any(
@@ -176,7 +181,7 @@ def _verdict_key(participant_id, drill_id: str, normalized: str, explanation_lan
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _allow_ai(user) -> bool:
+def allow_ai(user) -> bool:
     cache = caches["default"]
     minute = timezone.now().strftime("%Y%m%d%H%M")
     key = f"drill_ai:{user.pk}:{minute}"
@@ -225,7 +230,7 @@ def check_answer(participant, drill: dict, answer: str) -> dict:
     if cached is not None:
         return _normalize_verdict(cached)
 
-    if not _allow_ai(user):
+    if not allow_ai(user):
         raise CheckError(
             "Забагато перевірок за хвилину. Спробуй ще раз за мить.",
             status=429,

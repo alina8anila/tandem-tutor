@@ -8,6 +8,7 @@ from accounts.serializers import UserSerializer
 from tutor.serializers import CalibrationAnswerSerializer, SurveySerializer
 from tutor.services import calibration as calibration_service
 from tutor.services.ai.client import AIError
+from tutor.services.checks import CheckError
 from tutor.services.calibration import CalibrationError
 
 
@@ -70,14 +71,17 @@ class CalibrationAnswerView(APIView):
         try:
             session = calibration_service.get_session(request.user, session_id)
             session = calibration_service.submit_answers(
-                session, serializer.validated_data["answers"]
+                session, serializer.validated_data["answers"],
+                expected_step=serializer.validated_data.get("step"),
             )
         except CalibrationError as exc:
             return _error(exc)
+        except CheckError as exc:
+            return Response({"detail": exc.detail, "code": exc.code}, status=exc.status)
         except AIError:
             return Response(
                 {
-                    "detail": "Не вдалося оцінити відповіді. Спробуй ще раз.",
+                    "detail": "Не вдалося перевірити відповідь. Спробуй ще раз.",
                     "code": "ai_failed",
                 },
                 status=status.HTTP_502_BAD_GATEWAY,

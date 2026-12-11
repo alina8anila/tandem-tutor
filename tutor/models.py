@@ -73,7 +73,7 @@ class Room(models.Model):
 
 
 class CalibrationSession(models.Model):
-    """Одна сесія калібрувального діалогу (3 кроки)."""
+    """Одна сесія калібрувального діалогу."""
 
     class Status(models.TextChoices):
         IN_PROGRESS = "in_progress", "У процесі"
@@ -89,10 +89,10 @@ class CalibrationSession(models.Model):
     status = models.CharField(
         max_length=12, choices=Status.choices, default=Status.IN_PROGRESS
     )
-    step = models.PositiveSmallIntegerField(default=1)  # 1..3
+    step = models.PositiveSmallIntegerField(default=1)
     # [{"step": 1, "answers": ["..."]}, ...]
     answers = models.JSONField(default=list, blank=True)
-    # Фрази кроку 2, згенеровані наперед: [{"text", "translation", "transliteration"}]
+    # Завдання, правильні варіанти й рівень складності.
     questions = models.JSONField(default=list, blank=True)
     result = models.JSONField(null=True, blank=True)
     ai_model = models.CharField(max_length=50, blank=True)

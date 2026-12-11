@@ -34,6 +34,13 @@ class LessonContent(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
 
+class SharedChatTurn(LessonContent):
+    uk: str
+    ka: str
+    uk_transliteration: str
+    ka_transliteration: str
+
+
 class SharedTheme(LessonContent):
     """Спільна тема пари: обидві мови + нейтральний контекст місії."""
 
@@ -41,6 +48,7 @@ class SharedTheme(LessonContent):
     topic_ka: str = Field(max_length=200)
     mission_context: str
     dialogue_steps: list[str]
+    chat_dialogue: list[SharedChatTurn]
 
 
 class GrammarExample(LessonContent):
@@ -86,6 +94,13 @@ class LiveMission(LessonContent):
     hint: str
 
 
+class ChatExtension(LessonContent):
+    target: str
+    native: str
+    transliteration: str
+    vocab_ref: str
+
+
 class UserLesson(LessonContent):
     topic_target: str = Field(max_length=200)
     topic_native: str = Field(max_length=200)
@@ -93,6 +108,7 @@ class UserLesson(LessonContent):
     grammar: LessonGrammar
     vocabulary: list[LessonWord]
     drills: list[LessonDrill]
+    chat_extension: list[ChatExtension]
     live_mission: LiveMission
     estimated_minutes: int
     cefr_level: str

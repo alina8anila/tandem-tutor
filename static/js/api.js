@@ -221,11 +221,11 @@ export const calibration = {
   },
 
   /** answers — масив рядків; довжина залежить від кроку. */
-  async answer(id, answers) {
+  async answer(id, answers, step) {
     const owner = userId;
     const result = await request(`/calibration/${id}/answer/`, {
       method: "POST",
-      body: { answers },
+      body: { answers, step },
     });
     if (owner === userId && result.user?.id === owner) rememberUser(result.user);
     return result;

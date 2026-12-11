@@ -6,6 +6,7 @@
 
 import { errorMessage, lessons } from "../api.js";
 import { levelLabel } from "../labels.js";
+import { copyText } from "../clipboard.js";
 import { lessonCopy } from "../lesson-copy.js";
 import { localeFor, localizedText } from "../ui-copy.js";
 
@@ -425,6 +426,44 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
 
   // --- Підсумок -------------------------------------------------------------
 
+  function drawChatLine(line, tag, status) {
+    const item = el(tag, "chat-practice__line");
+    const target = el("p", "example__target", line.target);
+    target.lang = targetLang;
+    item.append(target, el("p", "muted", line.native));
+
+    if (line.transliteration) {
+      item.append(el("p", "example__translit", line.transliteration));
+    }
+    const copy = el("button", "btn btn--ghost", t.copyLine);
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      const ok = await copyText(line.target);
+      status.textContent = ok ? t.copiedLine : t.copyLineError;
+    });
+    item.append(copy);
+    return item;
+  }
+
+  function drawChatPractice(chat) {
+    const section = el("section", "chat-practice");
+    const status = el("p", "muted chat-practice__status");
+    status.setAttribute("role", "status");
+    section.append(el("h3", "", t.chat), el("p", "muted", t.chatLead));
+    const turns = el("ol", "chat-practice__turns");
+    for (const line of chat.turns) turns.append(drawChatLine(line, "li", status));
+    section.append(turns);
+
+    if (chat.extension) {
+      section.append(
+        el("h4", "", t.chatExtension),
+        drawChatLine(chat.extension, "div", status)
+      );
+    }
+    section.append(status);
+    return section;
+  }
+
   function drawSummary() {
     const progress = lesson.progress || { answered: 0, correct: 0, total: 3 };
     const total = progress.total || drills().length || 3;
@@ -454,13 +493,14 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
       );
     }
 
+    const chat = lesson.chat_practice;
     const review = drills().filter((drill) => lesson.attempts?.[drill.id]?.first_correct === false);
-    card.append(el(
-      "p", "muted",
-      review.length
-        ? `${t.practice}: ${review.map((drill) => (t[drill.type] || "").toLowerCase()).join(", ")}.`
-        : t.practiceWords
-    ));
+    if (review.length) {
+      card.append(el("p", "muted", `${t.practice}: ${review.map((drill) => (t[drill.type] || "").toLowerCase()).join(", ")}.`));
+    } else if (!chat?.turns?.length) {
+      card.append(el("p", "muted", t.practiceWords));
+    }
+    if (chat?.turns?.length) card.append(drawChatPractice(chat));
 
     if (!offline) {
       const replay = el("button", "btn btn--primary btn--wide", replaying ? t.replaying : t.replay);

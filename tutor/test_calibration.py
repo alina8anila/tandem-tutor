@@ -128,6 +128,18 @@ class CalibrationStartTests(APITestCase):
         assert first.data["prompt"]["fields"] == 1
         assert CalibrationSession.objects.filter(user=user).count() == 1
 
+    def test_untouched_legacy_session_starts_with_adaptive_questions(self):
+        user = make_user()
+        old = CalibrationSession.objects.create(user=user, prompt_version="cal-v1")
+        self.client.force_authenticate(user)
+
+        response = self.client.post(START_URL)
+
+        assert response.status_code == 200
+        assert response.data["id"] == str(old.pk)
+        assert response.data["adaptive"] is True
+        assert response.data["progress"]["total"] == 6
+
     def test_georgian_calibration_uses_native_language_with_legacy_english_preference(self):
         user = make_user(target_lang="uk")
         user.explanation_lang = "en"
@@ -151,14 +163,15 @@ class CalibrationStartTests(APITestCase):
         ) as evaluate:
             second = self.client.post(url, {"answers": ["Привіт"]}, format="json")
             assert "თარგმნე" in second.data["session"]["prompt"]["text"]
-            third = self.client.post(url, {"answers": ["", ""]}, format="json")
-            assert third.data["session"]["source"]["text"] == "მე სახლში მივდივარ."
-            done = self.client.post(url, {"answers": [""]}, format="json")
+            third = self.client.post(url, {"answers": [""]}, format="json")
+            assert third.data["session"]["source"]["text"] == "წყალი მინდა."
+            for step in range(3, 7):
+                done = self.client.post(url, {"answers": [""], "step": step}, format="json")
 
         assert done.status_code == 200, done.data
         result = done.data["session"]["result"]
         assert evaluate.call_args.kwargs["explanation_lang"] == "ka"
-        assert "ანბანი" in result["starting_focus"]
+        assert "ძირითადი სიტყვები" in result["starting_focus"]
         assert "მისალმება" in result["recommended_topic"]
         assert result["placement_notes"] == ""
 
@@ -177,11 +190,11 @@ class CalibrationStartTests(APITestCase):
         )
 
 
-class CalibrationFlowTests(APITestCase):
+class LegacyCalibrationFlowTests(APITestCase):
     def setUp(self):
         self.user = make_user()
         self.client.force_authenticate(self.user)
-        self.session_id = self.client.post(START_URL).data["id"]
+        self.session_id = str(CalibrationSession.objects.create(user=self.user, prompt_version="cal-v1").pk)
 
     def answer(self, answers):
         return self.client.post(
@@ -370,6 +383,127 @@ class CalibrationFlowTests(APITestCase):
         assert session.status == CalibrationSession.Status.FAILED
         self.user.refresh_from_db()
         assert self.user.is_calibrated is False
+
+
+class AdaptiveCalibrationFlowTests(APITestCase):
+    def setUp(self):
+        self.user = make_user()
+        self.client.force_authenticate(self.user)
+        self.session = self.client.post(START_URL).data
+        self.id = self.session["id"]
+
+    def answer(self, value, step=None):
+        response = self.client.post(
+            answer_url(self.id),
+            {"step": step or self.session["step"], "answers": [value]},
+            format="json",
+        )
+        if response.status_code == 200:
+            self.session = response.data["session"]
+        return response
+
+    def test_correct_answers_advance_and_reach_a2_from_reading_and_writing(self):
+        assert self.session["progress"]["total"] == 6
+        self.answer("გამარჯობა")
+        assert self.session["prompt"]["difficulty"] == "A0"
+        assert len(self.session["phrases"]) == 1
+        assert "translation" not in self.session["phrases"][0]
+
+        self.answer("Як справи?")
+        assert self.session["prompt"]["difficulty"] == "A1"
+        assert self.session["prompt"]["direction"] == "translate_to_target"
+        assert "hint" not in self.session["source"]
+        self.answer("მე თბილისში ვცხოვრობ და კაფეში ვმუშაობ.")
+        assert self.session["prompt"]["difficulty"] == "A2"
+        self.answer("Поїзд відправляється о шостій, тому нам треба прийти на вокзал раніше.")
+        self.answer("გუშინ მაღაზიაში ვერ წავედი, ამიტომ პურს დღეს ვიყიდი.")
+        response = self.answer("Якщо завтра буде гарна погода, зустрінемося біля парку після роботи.")
+
+        assert self.session["status"] == "completed"
+        assert self.session["result"]["cefr_level"] == "A2.0"
+        assert response.data["user"]["cefr_level"] == "A2.0"
+        self.user.refresh_from_db()
+        assert self.user.cefr_level == "A2.0"
+        assert Vocabulary.objects.filter(user=self.user, word_target="გამარჯობა").exists()
+
+    def test_wrong_a2_answer_returns_to_a1_and_can_place_at_a1(self):
+        self.answer("")
+        self.answer("Як справи?")
+        self.answer("მე თბილისში ვცხოვრობ და კაფეში ვმუშაობ.")
+        assert self.session["prompt"]["difficulty"] == "A2"
+        self.answer("не знаю")
+        assert self.session["prompt"]["difficulty"] == "A1"
+        assert self.session["prompt"]["direction"] == "translate_to_native"
+        self.answer("Завтра вранці я йду на роботу.")
+        assert self.session["prompt"]["difficulty"] == "A2"
+        self.answer("")
+
+        assert self.session["result"]["cefr_level"] == "A1.0"
+
+    def test_duplicate_answer_after_reload_does_not_skip_a_question(self):
+        self.answer("")
+        self.answer("Як справи?")
+        resumed = self.client.get(detail_url(self.id))
+        assert resumed.data["step"] == 3
+        assert resumed.data["prompt"]["difficulty"] == "A1"
+
+        assert self.answer("Як справи?", step=2).status_code == 200
+        assert self.session["step"] == 3
+        assert self.answer("відповідь з іншої вкладки", step=2).status_code == 409
+        assert len(CalibrationSession.objects.get(pk=self.id).answers) == 2
+
+    def test_grading_failure_keeps_same_question_and_uses_ai_when_retried(self):
+        self.answer("")
+        with patch("tutor.services.ai.checks.evaluate_drill", side_effect=AIError("down")):
+            failed = self.answer("Як ти?")
+        assert failed.status_code == 502
+        assert self.client.get(detail_url(self.id)).data["step"] == 2
+
+        with patch(
+            "tutor.services.ai.checks.evaluate_drill",
+            return_value=({"is_correct": True}, "test"),
+        ) as evaluate:
+            response = self.answer("Як ти?")
+        assert response.status_code == 200
+        assert evaluate.call_args.kwargs["placement_probe"] is True
+        assert self.session["prompt"]["difficulty"] == "A1"
+
+    def test_transliteration_is_graded_locally_and_omitted_from_the_summary_request(self):
+        self.answer("გამარჯობა, gamarjoba")
+        with patch("tutor.services.ai.checks.evaluate_drill", side_effect=AssertionError("Unexpected AI call")):
+            assert self.answer("yak spravyy").status_code == 200
+            assert self.session["prompt"]["difficulty"] == "A1"
+            assert self.answer("not this answer").status_code == 200
+            assert self.session["prompt"]["difficulty"] == "A0"
+            self.answer("")
+            self.answer("")
+            with patch("tutor.services.calibration.ai_calibration.evaluate", return_value=({}, "test")) as evaluate:
+                assert self.answer("").status_code == 200
+
+        assert evaluate.call_args.kwargs["answers_by_step"] == {1: ["გამარჯობა"]}
+        assert evaluate.call_args.kwargs["transcript"][0] == {
+            "band": 0, "direction": "translate_to_native", "correct": True,
+        }
+        assert all("answer" not in item for item in evaluate.call_args.kwargs["transcript"])
+
+    def test_transliteration_without_original_script_uses_no_gemini_requests(self):
+        with (
+            patch("tutor.services.ai.checks.evaluate_drill", side_effect=AssertionError("Unexpected AI grading")),
+            patch("tutor.services.calibration.ai_calibration.evaluate", side_effect=AssertionError("Unexpected AI summary")),
+        ):
+            self.answer("gamarjoba")
+            self.answer("yak spravy")
+            for _ in range(4):
+                assert self.answer("").status_code == 200
+        assert self.session["result"]["cefr_level"] == "A0.5"
+
+    def test_skipping_never_advances_band_and_does_not_need_ai(self):
+        with patch("tutor.services.ai.client.generate_json", side_effect=AssertionError("Unexpected AI call")):
+            for index in range(6):
+                assert self.answer("").status_code == 200
+                if index < 5:
+                    assert self.session["prompt"]["difficulty"] == "A0"
+        assert self.session["result"]["cefr_level"] == "A0.0"
 
 
 class VocabularyModelTests(APITestCase):

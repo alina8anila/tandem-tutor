@@ -168,6 +168,8 @@ class LessonGenerationTests(LessonAPITestCase):
 
     def test_pair_generates_two_personal_lessons(self):
         room, alina, giorgi = make_pair()
+        giorgi.cefr_level = "A2.0"
+        giorgi.save(update_fields=["cefr_level"])
         self.client.force_authenticate(alina)
 
         response = self.generate()
@@ -185,7 +187,92 @@ class LessonGenerationTests(LessonAPITestCase):
         assert self.client.get(CURRENT_URL).data["lesson"]["partner"]["id"] == str(giorgi.pk)
         assert response.data["is_solo"] is False
         assert Vocabulary.objects.filter(user=alina).count() == 4
-        assert Vocabulary.objects.filter(user=giorgi).count() == 4
+        assert parts[alina.pk].level_before == "A0.2"
+        assert parts[giorgi.pk].level_before == "A2.0"
+        assert Vocabulary.objects.filter(user=giorgi).count() == 5
+
+    def test_mixed_levels_share_chat_and_the_advanced_learner_gets_a_new_phrase(self):
+        room, beginner, advanced = make_pair()
+        advanced.cefr_level = "A2.0"
+        advanced.save(update_fields=["cefr_level"])
+        self.client.force_authenticate(beginner)
+        response = self.generate()
+        assert response.status_code == 201
+
+        beginner_lesson = self.client.get(CURRENT_URL).data["lesson"]
+        beginner_chat = beginner_lesson["chat_practice"]
+        self.client.force_authenticate(advanced)
+        advanced_lesson = self.client.get(CURRENT_URL).data["lesson"]
+        advanced_chat = advanced_lesson["chat_practice"]
+
+        assert len(beginner_chat["turns"]) == len(advanced_chat["turns"]) == 3
+        for easy, hard in zip(beginner_chat["turns"], advanced_chat["turns"], strict=True):
+            assert (easy["target"], easy["native"]) == (hard["native"], hard["target"])
+
+        assert beginner_chat["extension"] is None
+        assert len(beginner_lesson["vocabulary"]) == 4
+        assert len(advanced_lesson["vocabulary"]) == 5
+        assert {word["target"] for word in beginner_lesson["vocabulary"]}.isdisjoint(
+            word["native"] for word in advanced_lesson["vocabulary"]
+        )
+        assert "з собою" in advanced_chat["extension"]["target"]
+        assert any(word["target"] == "з собою" for word in advanced_lesson["vocabulary"])
+        assert not any("з собою" in turn["target"] for turn in advanced_chat["turns"])
+        lesson = Lesson.objects.get(room=room)
+        assert not lesson.participants.get(user=beginner).lesson_json["chat_extension"]
+        assert advanced_lesson["live_mission"] == {"available": False}
+
+    def test_overlapping_cards_retry_only_the_higher_level_lesson(self):
+        _, beginner, advanced = make_pair()
+        self.client.force_authenticate(beginner)
+
+        def generate_content(*, learner, correction, word_count, needs_chat_extension, **kwargs):
+            content = ai_mock.generate_user_lesson(
+                target_lang=learner["target_lang"], cefr_level=learner["cefr_level"],
+                word_count=word_count, needs_chat_extension=needs_chat_extension,
+            )
+            if needs_chat_extension and not correction:
+                basic_cards = ai_mock.generate_user_lesson(target_lang=learner["target_lang"])["vocabulary"]
+                content["vocabulary"][-2:] = basic_cards[:2]
+            return content, "mock"
+
+        with patch("tutor.services.ai.lessons.generate_user_lesson", side_effect=generate_content) as generate:
+            response = self.generate()
+
+        assert Lesson.objects.get(pk=response.data["id"]).status == Lesson.Status.READY
+        beginner_calls = [call for call in generate.call_args_list if call.kwargs["learner"]["id"] == str(beginner.pk)]
+        advanced_calls = [call for call in generate.call_args_list if call.kwargs["learner"]["id"] == str(advanced.pk)]
+        assert len(beginner_calls) == 1
+        assert len(advanced_calls) == 2
+        assert "я хочу" in advanced_calls[1].kwargs["correction"]
+
+    def test_a2_lesson_accepts_a_longer_two_sentence_example(self):
+        _, beginner, advanced = make_pair()
+        advanced.cefr_level = "A2.0"
+        advanced.save(update_fields=["cefr_level"])
+        self.client.force_authenticate(beginner)
+        generate_lesson = lesson_service.ai_lessons.generate_user_lesson
+        example = "Мені теж каву з собою, будь ласка. А ти хочеш додати молоко чи корицю до свого напою?"
+        translation = "მეც ყავა წასაღებად, გთხოვ. შენს სასმელში რძე გინდა თუ დარიჩინი?"
+        transliteration = "Meni tezh kavu z soboiu, bud laska. A ty khochesh dodaty moloko chy korytsiu do svoho napoiu?"
+
+        def generate_content(**kwargs):
+            content, model = generate_lesson(**kwargs)
+            if kwargs["learner"]["id"] == str(advanced.pk):
+                content["vocabulary"][0].update(
+                    example_target=example, example_native=translation, example_transliteration=transliteration,
+                )
+                content["chat_extension"][0].update(target=example, native=translation, transliteration=transliteration)
+            return content, model
+
+        with patch("tutor.services.ai.lessons.generate_user_lesson", side_effect=generate_content) as generate:
+            response = self.generate()
+
+        self.client.force_authenticate(advanced)
+        lesson = self.client.get(detail_url(response.data["id"])).data["lesson"]
+        assert lesson["chat_practice"]["extension"]["target"] == example
+        assert lesson["vocabulary"][0]["example_target"] == example
+        assert generate.call_count == 2
 
     def test_client_payload_never_leaks_accepted_answers(self):
         user = make_paired_user()
@@ -320,9 +407,13 @@ class LessonGenerationTests(LessonAPITestCase):
         shared_steps = lesson.shared_json["dialogue_steps"]
         assert len(shared_steps) == 3
         assert [call.kwargs["dialogue_steps"] for call in generate.call_args_list] == [shared_steps, shared_steps]
+        shared_chat = lesson.shared_json["chat_dialogue"]
+        assert [call.kwargs["chat_dialogue"] for call in generate.call_args_list] == [shared_chat, shared_chat]
+        assert sorted(call.kwargs["needs_chat_extension"] for call in generate.call_args_list) == [False, True]
+        assert sorted(call.kwargs["word_count"] for call in generate.call_args_list) == [4, 5]
         for part in lesson.participants.all():
             words = part.lesson_json["vocabulary"]
-            assert words[1]["example_target"].endswith("?")
+            assert any(word["example_target"].endswith("?") for word in words)
 
     def test_generation_rejects_grammar_rules_in_the_target_language(self):
         user = make_paired_user()
@@ -653,7 +744,7 @@ class DrillAnswerTests(LessonAPITestCase):
         assert DrillAttempt.objects.filter(participant__user=self.user).count() == 0
 
     def test_ai_fallback_throttle(self):
-        with patch("tutor.services.checks._allow_ai", return_value=False):
+        with patch("tutor.services.checks.allow_ai", return_value=False):
             response = self.answer("d1", "щось зовсім інше")
 
         assert response.status_code == 429

@@ -52,9 +52,9 @@ export function renderCalibration({ user, onComplete }) {
     screen.replaceChildren(card);
   }
 
-  function progressBar(current) {
+  function progressBar(current, total) {
     const wrap = el("div", "steps");
-    for (let step = 1; step <= 3; step += 1) {
+    for (let step = 1; step <= total; step += 1) {
       const bar = el("span", "steps__bar");
       if (step < current) bar.classList.add("is-done");
       if (step === current) bar.classList.add("is-current");
@@ -69,7 +69,7 @@ export function renderCalibration({ user, onComplete }) {
     const values = Array.from({ length: count }, (_, index) => draft[index] || "");
     const fields = el("div", "answer-fields");
 
-    if (session.step === 2) {
+    if (session.prompt?.direction === "translate_to_native" || (!session.adaptive && session.step === 2)) {
       const phrases = session.phrases || [];
       for (let index = 0; index < count; index += 1) {
         const phrase = phrases[index] || {};
@@ -98,7 +98,7 @@ export function renderCalibration({ user, onComplete }) {
       return fields;
     }
 
-    if (session.step === 3) {
+    if (session.prompt?.direction === "translate_to_target" || (!session.adaptive && session.step === 3)) {
       const source = session.source || {};
       if (source.text) {
         const sourceEl = el("div", "phrase phrase--source");
@@ -151,10 +151,10 @@ export function renderCalibration({ user, onComplete }) {
     busy = true;
     draft = answers.slice();
     const currentStep = session.step;
-    showBusy(t.waiting[currentStep - 1]);
+    showBusy(session.adaptive && currentStep > 1 ? t.checking : t.waiting[currentStep - 1]);
 
     try {
-      const result = await calibration.answer(session.id, answers);
+      const result = await calibration.answer(session.id, answers, currentStep);
       busy = false;
 
       if (result.session.status === "completed") {
@@ -162,12 +162,17 @@ export function renderCalibration({ user, onComplete }) {
         return;
       }
 
-      history.push(answers);
+      if (!session.adaptive) history.push(answers);
       session = result.session;
       draft = [];
       draw();
     } catch (error) {
       busy = false;
+      if (error.data?.code === "calibration_step_changed") {
+        draft = [];
+        await boot();
+        return;
+      }
       const aiFailed = error.status === 502 && error.data?.code === "ai_failed";
       showError(errorMessage(error), aiFailed ? answers : null);
     }
@@ -180,17 +185,18 @@ export function renderCalibration({ user, onComplete }) {
     if (failedAnswers) {
       const retry = el("button", "btn btn--primary btn--wide", common.retry);
       retry.type = "button";
-      retry.addEventListener("click", () => replay(failedAnswers));
+      retry.addEventListener("click", () => session.adaptive ? submit(failedAnswers) : replay(failedAnswers));
       card.append(retry);
       card.append(
         el(
           "p",
           "muted",
-          t.answersSaved
+          session.adaptive ? t.answerKept : t.answersSaved
         )
       );
-    } else {
-      const retry = el("button", "btn btn--primary btn--wide", common.back);
+    }
+    if (!failedAnswers || session.adaptive) {
+      const retry = el("button", failedAnswers ? "btn btn--quiet btn--wide" : "btn btn--primary btn--wide", common.back);
       retry.type = "button";
       retry.addEventListener("click", draw);
       card.append(retry);
@@ -207,7 +213,7 @@ export function renderCalibration({ user, onComplete }) {
     try {
       let state = await calibration.restart(session.id);
       for (let index = 0; index < sequence.length; index += 1) {
-        const result = await calibration.answer(session.id, sequence[index]);
+        const result = await calibration.answer(session.id, sequence[index], index + 1);
         state = result.session;
         if (state.status === "completed") {
           history = [];
@@ -235,12 +241,17 @@ export function renderCalibration({ user, onComplete }) {
     }
 
     const fragment = document.createDocumentFragment();
-    fragment.append(progressBar(session.step));
+    const total = session.progress.total;
+    fragment.append(progressBar(session.step, total));
 
     const head = el("header", "calibration__head");
+    const difficulty = session.prompt?.difficulty;
+    const title = session.prompt?.direction === "translate_to_native" ? t.readingTitle
+      : session.prompt?.direction === "translate_to_target" ? t.titles[2]
+      : t.titles[session.step - 1] || t.stepLabel;
     head.append(
-      el("p", "eyebrow", t.step(session.step)),
-      el("h1", "calibration__title", t.titles[session.step - 1] || t.stepLabel)
+      el("p", "eyebrow", [t.step(session.step, total), difficulty].filter(Boolean).join(" · ")),
+      el("h1", "calibration__title", title)
     );
     fragment.append(head);
 
@@ -258,7 +269,7 @@ export function renderCalibration({ user, onComplete }) {
     const submitBtn = el(
       "button",
       "btn btn--primary",
-      session.step === 3 ? t.finish : common.next
+      session.step === total ? t.finish : common.next
     );
     submitBtn.type = "button";
     submitBtn.addEventListener("click", () => submit(readAnswers(card)));
