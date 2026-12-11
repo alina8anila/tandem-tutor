@@ -328,6 +328,12 @@ export const lessons = {
   },
 };
 
+export const topicRequests = {
+  get: () => request("/lesson-requests/"),
+  save: (prompt) => request("/lesson-requests/", { method: "POST", body: { prompt } }),
+  remove: (id) => request(`/lesson-requests/${id}/`, { method: "DELETE" }),
+};
+
 async function updatePairLesson(id, action) {
   const owner = userId;
   const data = await request(`/lessons/${id}/${action}/`, { method: "POST" });

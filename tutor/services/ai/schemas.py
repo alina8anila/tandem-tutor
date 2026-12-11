@@ -52,6 +52,8 @@ class SharedTheme(LessonContent):
     mission_context: str
     dialogue_steps: list[str]
     chat_dialogue: list[SharedChatTurn]
+    used_request: int = 0
+    declined_requests: list[int] = Field(default_factory=list)
 
 
 class GrammarExample(LessonContent):

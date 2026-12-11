@@ -971,3 +971,35 @@ textarea.field__input {
 .lesson-history .btn[hidden] {
   display: none;
 }
+
+.topic-requests__info,
+.topic-requests__suggestions,
+.topic-requests__form {
+  display: grid;
+  gap: 8px;
+}
+
+.topic-requests__choices,
+.topic-requests__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.topic-requests__choices {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.topic-requests__choices li {
+  display: grid;
+  gap: 3px;
+}
+
+.topic-requests [hidden],
+.topic-requests__status:empty,
+.topic-requests__info:empty,
+.topic-requests__suggestions:empty {
+  display: none;
+}

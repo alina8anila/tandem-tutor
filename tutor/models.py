@@ -222,6 +222,27 @@ class Lesson(models.Model):
         return f"Lesson {self.topic} ({self.status})"
 
 
+class LessonRequest(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Очікує"
+        USED = "used", "Використано"
+        DISCARDED = "discarded", "Відхилено"
+
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="lesson_requests")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="lesson_requests")
+    prompt = models.CharField(max_length=120)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    lesson = models.ForeignKey(Lesson, null=True, blank=True, on_delete=models.SET_NULL, related_name="topic_requests")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["room", "user"], condition=Q(status="pending"), name="one_pending_topic_per_room_user",
+            ),
+        ]
+
+
 class LessonParticipant(models.Model):
     """Персональна частина уроку: контент, прогрес, готовність."""
 

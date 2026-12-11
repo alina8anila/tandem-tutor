@@ -2,11 +2,16 @@ from django.urls import include, path
 
 from accounts.views import MeView
 from tutor import views
-from tutor.views.lessons import LessonHistoryView, LessonMissionConfirmView, LessonReadyView, LessonReplayView
+from tutor.views.lessons import (
+    LessonHistoryView, LessonMissionConfirmView, LessonReadyView, LessonReplayView,
+    LessonRequestDetailView, LessonRequestView,
+)
 
 app_name = "tutor"
 
 urlpatterns = [
+    path("lesson-requests/", LessonRequestView.as_view(), name="lesson-requests"),
+    path("lesson-requests/<int:request_id>/", LessonRequestDetailView.as_view(), name="lesson-request"),
     path("health/", views.health, name="health"),
     path("me/", MeView.as_view(), name="me"),
     path("auth/", include("accounts.urls")),

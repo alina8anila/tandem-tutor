@@ -12,6 +12,7 @@ from tutor.models import (
     DrillAttempt,
     Lesson,
     LessonParticipant,
+    LessonRequest,
     Room,
     Vocabulary,
 )
@@ -24,6 +25,7 @@ from tutor.services.ai.client import AIError
 PASSWORD = "Str0ngPass!123"
 GENERATE_URL = "/api/v1/lessons/generate/"
 CURRENT_URL = "/api/v1/lessons/current/"
+TOPIC_URL = "/api/v1/lesson-requests/"
 
 
 def detail_url(lesson_id):
@@ -207,6 +209,79 @@ class PairMissionTests(LessonAPITestCase):
 
 
 class LessonGenerationTests(LessonAPITestCase):
+    @override_settings(CACHES={
+        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "lesson-topic-limit"},
+    })
+    def test_topics_can_be_changed_more_than_three_times_in_a_day(self):
+        _, first, _ = make_pair()
+        self.client.force_authenticate(first)
+        assert self.client.post(TOPIC_URL, {"prompt": ""}).status_code == 400
+        for prompt in ("Навчання", "Робота", "Подорожі", "Кафе"):
+            assert self.client.post(TOPIC_URL, {"prompt": prompt}).status_code == 201
+        assert self.client.get(TOPIC_URL).data["next_lesson_request"]["prompt"] == "Кафе"
+        assert LessonRequest.objects.filter(user=first, status=LessonRequest.Status.PENDING).count() == 1
+
+    def test_winner_topic_uses_existing_theme_call_even_when_partner_starts_generation(self):
+        room, winner, partner = make_pair()
+        previous = Lesson.objects.create(room=room, status=Lesson.Status.COMPLETED, completed_at=timezone.now())
+        for user, offset in ((winner, 2), (partner, 1)):
+            LessonParticipant.objects.create(
+                lesson=previous, user=user, is_ready=True, ready_at=timezone.now() - timedelta(seconds=offset),
+            )
+        self.client.force_authenticate(partner)
+        assert self.client.post(TOPIC_URL, {"prompt": "კაფე"}, format="json").status_code == 201
+        self.client.force_authenticate(winner)
+        assert self.client.post(TOPIC_URL, {"prompt": "Про навчання"}, format="json").status_code == 201
+        self.client.force_authenticate(partner)
+
+        theme = ai_mock.generate_theme()
+        theme.update(topic_uk="Домовляємося про час заняття", topic_ka="გაკვეთილის დროზე შეთანხმება", used_request=1)
+        with patch("tutor.services.ai.lessons.generate_theme", return_value=(theme, "mock")) as generate:
+            response = self.generate()
+        assert generate.call_args.kwargs["topic_requests"] == [
+            {"rank": 1, "topic": "Про навчання"}, {"rank": 2, "topic": "კაფე"},
+        ]
+        lesson = Lesson.objects.get(pk=response.data["id"], status=Lesson.Status.READY)
+        assert lesson.topic == "Домовляємося про час заняття"
+        assert self.client.get(detail_url(lesson.pk)).data["lesson"]["topic"]["target"] == lesson.topic
+        assert LessonRequest.objects.get(user=winner).status == LessonRequest.Status.USED
+        assert LessonRequest.objects.get(user=partner).status == LessonRequest.Status.PENDING
+
+    def test_declined_topic_falls_back_to_partner_and_is_recorded_only_after_success(self):
+        room, first, second = make_pair()
+        LessonRequest.objects.create(room=room, user=first, prompt="?", status=LessonRequest.Status.PENDING)
+        LessonRequest.objects.create(room=room, user=second, prompt="კაფე", status=LessonRequest.Status.PENDING)
+        self.client.force_authenticate(first)
+        with patch("tutor.services.ai.lessons.generate_user_lesson", side_effect=AIError("down")):
+            self.generate()
+        assert LessonRequest.objects.filter(status=LessonRequest.Status.PENDING).count() == 2
+        self.generate()
+        assert self.client.get(TOPIC_URL).data["last_declined"]["prompt"] == "?"
+        assert LessonRequest.objects.get(user=second).status == LessonRequest.Status.USED
+
+    def test_topics_are_personalized_and_only_owner_can_remove_a_wish(self):
+        room, first, second = make_pair()
+        CalibrationSession.objects.create(
+            user=first, status=CalibrationSession.Status.COMPLETED, prompt_version="cal-v3",
+            answers=[{"step": 1, "answers": ["Навчання", "Подорожі"]}],
+        )
+        Lesson.objects.create(room=room, topic="Навчання", status=Lesson.Status.COMPLETED)
+        self.client.force_authenticate(first)
+        topics = self.client.get(TOPIC_URL).data["suggestions"]
+        assert topics[0] == {"text": "Подорожі", "reason": "interest"}
+        assert any(item["reason"] == "level" for item in topics)
+        assert "Навчання" not in [item["text"] for item in topics]
+        self.client.post(TOPIC_URL, {"prompt": "Навчання"}, format="json")
+        saved = self.client.post(TOPIC_URL, {"prompt": "Час заняття"}, format="json")
+        topic_id = saved.data["next_lesson_request"]["id"]
+        assert LessonRequest.objects.filter(user=first, status=LessonRequest.Status.PENDING).count() == 1
+        self.client.force_authenticate(second)
+        assert self.client.get(TOPIC_URL).data["partner_request"]["prompt"] == "Час заняття"
+        assert self.client.delete(f"{TOPIC_URL}{topic_id}/").status_code == 404
+        self.client.force_authenticate(first)
+        assert self.client.delete(f"{TOPIC_URL}{topic_id}/").status_code == 204
+        assert self.client.get(TOPIC_URL).data["next_lesson_request"] is None
+
     def test_requires_auth(self):
         assert self.generate().status_code == 401
 

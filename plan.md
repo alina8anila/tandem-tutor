@@ -330,11 +330,12 @@ JWT: access 15 хв, refresh 30 днів, `ROTATE_REFRESH_TOKENS=True`, `BLACKLI
 
 ### 5.7 Тема наступного уроку (`LessonRequest`)
 
-- `POST /api/v1/lesson-requests/` — `{prompt: "похід у басейн"}` → 201; попереднє `pending` стає `discarded`. Ліміт 120 символів, throttle 3/день.
+- `POST /api/v1/lesson-requests/` — `{prompt: "похід у басейн"}` → 201, попереднє `pending` стає `discarded`. До 120 символів. Діє загальне обмеження частоти запитів API.
 - `GET /api/v1/lesson-requests/` — моє та партнерове `pending` + статус.
 - `DELETE /api/v1/lesson-requests/{id}/` — прибрати побажання.
 - У `/me/` і `/lessons/current/` — `next_lesson_request`, `partner_request`, `theme_chooser`.
 - Побажання не викликають AI одразу; використовуються під час `POST /lessons/generate/`.
+- Підказки тем враховують інтереси з калібрування, рівень учня й недавні уроки. Відображаються мовою інтерфейсу й формуються без запиту до ШІ.
 
 ### 5.8 Службове
 

@@ -5,6 +5,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from tutor.services import lessons as lesson_service
+from tutor.services import lesson_requests
 from tutor.services.ai.client import AIError
 from tutor.services.checks import CheckError
 from tutor.services.lessons import LessonError
@@ -25,6 +26,30 @@ class PracticeRoundSerializer(serializers.Serializer):
 
 class DrillAnswerSerializer(PracticeRoundSerializer):
     answer = serializers.CharField(max_length=500, trim_whitespace=True)
+
+
+class LessonRequestSerializer(serializers.Serializer):
+    prompt = serializers.CharField(max_length=120)
+
+
+class LessonRequestView(APIView):
+    def get(self, request):
+        return Response(lesson_requests.panel(request.user))
+
+    def post(self, request):
+        if not request.user.room_id:
+            return _error(LessonError("Спочатку створи кімнату.", code="room_required"))
+        serializer = LessonRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lesson_requests.save(request.user, " ".join(serializer.validated_data["prompt"].split()))
+        return Response(lesson_requests.panel(request.user), status=status.HTTP_201_CREATED)
+
+
+class LessonRequestDetailView(APIView):
+    def delete(self, request, request_id):
+        if request.user.room_id and lesson_requests.discard(request.user, request_id):
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return _error(LessonError("Побажання не знайдено.", status=404, code="lesson_request_not_found"))
 
 
 def _error(exc) -> Response:
@@ -57,9 +82,14 @@ class LessonCurrentView(APIView):
         mode = LegacyLessonModeSerializer(data=request.query_params.dict())
         mode.is_valid(raise_exception=True)
         lesson = lesson_service.current_for(request.user)
-        if lesson is None:
-            return Response({"lesson": None})
-        return Response({"lesson": lesson_service.lesson_payload(lesson, request.user)})
+        pending = lesson_requests.pending_requests(request.user.room_id)
+        payload = lesson_service.lesson_payload(lesson, request.user, pending) if lesson else None
+        chooser = payload.get("theme_chooser") if payload else lesson_requests.current_chooser(request.user, pending)[1]
+        return Response({
+            "lesson": payload,
+            **lesson_requests.request_state(request.user, pending),
+            "theme_chooser": chooser,
+        })
 
 
 class LessonDetailView(APIView):

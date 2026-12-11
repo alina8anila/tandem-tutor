@@ -13,6 +13,7 @@ from accounts.serializers import (
     RegisterSerializer,
     UserSerializer,
 )
+from tutor.services import lesson_requests
 
 
 class RegisterView(APIView):
@@ -59,7 +60,12 @@ class LogoutView(APIView):
 
 class MeView(APIView):
     def get(self, request):
-        return Response(UserSerializer(request.user).data)
+        user = request.user
+        pending = lesson_requests.pending_requests(user.room_id)
+        _, chooser = lesson_requests.current_chooser(user, pending)
+        return Response({
+            **UserSerializer(user).data, **lesson_requests.request_state(user, pending), "theme_chooser": chooser,
+        })
 
     def patch(self, request):
         serializer = ProfileUpdateSerializer(

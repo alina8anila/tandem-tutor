@@ -20,7 +20,7 @@ from tutor.models import (
     Vocabulary,
     normalize_word,
 )
-from tutor.services import checks
+from tutor.services import checks, lesson_requests
 from tutor.services.ai import client as ai_client
 from tutor.services.ai import lessons as ai_lessons
 from tutor.services.ai.schemas import UserLesson
@@ -29,7 +29,7 @@ from tutor.services.level import format_level, parse_level
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "lesson-v9"
+PROMPT_VERSION = "lesson-v10"
 SCHEMA_VERSION = "9"
 
 GENERATING_TIMEOUT = timedelta(minutes=10)
@@ -94,17 +94,21 @@ def cleanup_stale(room) -> None:
     """Ліниве прибирання завислих уроків (без cron)."""
     now = timezone.now()
     lessons = Lesson.objects.filter(room=room, solo_user__isnull=True)
-    lessons.filter(
+    timed_out = lessons.filter(
         status=Lesson.Status.GENERATING,
         created_at__lt=now - GENERATING_TIMEOUT,
-    ).update(status=Lesson.Status.FAILED, error_code="generation_timeout")
+    )
+    if timed_out.exists():
+        timed_out.update(status=Lesson.Status.FAILED, error_code="generation_timeout")
 
-    lessons.filter(
+    unstarted = lessons.filter(
         status__in=[Lesson.Status.READY, Lesson.Status.ACTIVE],
         created_at__lt=now - ABANDON_AFTER,
     ).exclude(
         Q(participants__attempts__isnull=False) | Q(participants__is_ready=True)
-    ).update(status=Lesson.Status.ABANDONED)
+    )
+    if unstarted.exists():
+        unstarted.update(status=Lesson.Status.ABANDONED)
 
 
 def _visible_lessons(user):
@@ -342,6 +346,7 @@ def _generate_one(*, learner, known_words, word_count, issues=(), attempts=2, **
         except (ai_client.AIContentError, ValidationError) as exc:
             issues = [str(exc) if isinstance(exc, ai_client.AIContentError) else ai_client.validation_message(exc)]
         if not issues:
+            data.update(topic_target=context["topic_target"], topic_native=context["topic_native"])
             data["estimated_minutes"] = max(MIN_MINUTES, min(MAX_MINUTES, data["estimated_minutes"]))
             return data, model
     raise LessonContentError(issues)
@@ -408,13 +413,16 @@ def _build(lesson_id, member_ids):
     learners = [_learner(user) for user in members]
     known_map = {str(user.pk): _known_words(user) for user in members}
     recent = _recent_topics(lesson)
+    pending = lesson_requests.pending_requests(lesson.room_id)
+    pending = lesson_requests.ordered_for_generation(lesson.room_id, pending)
+    topic_requests = [{"rank": rank, "topic": item.prompt} for rank, item in enumerate(pending, 1)]
 
     correction = ""
     for _ in range(2):
         try:
             theme, _ = ai_lessons.generate_theme(
                 learners=learners, recent_topics=recent, known_words=known_map,
-                correction=correction,
+                correction=correction, topic_requests=topic_requests,
             )
         except ai_client.AIContentError as exc:
             correction = str(exc)
@@ -424,6 +432,14 @@ def _build(lesson_id, member_ids):
         )
         dialogue_steps = [step.strip() for step in theme.get("dialogue_steps", [])]
         chat_dialogue = theme.get("chat_dialogue", [])
+        used_request = theme.get("used_request", 0)
+        declined_requests = theme.get("declined_requests", [])
+        if not (
+            type(used_request) is int and 0 <= used_request <= len(pending)
+            and declined_requests == list(range(1, used_request or len(pending) + 1))
+        ):
+            correction = "Виправ used_request і declined_requests за порядком пріоритету побажань."
+            continue
         if (
             all(1 <= len(topic.split()) <= 8 for topic in (topic_uk, topic_ka))
             and mission_context
@@ -496,6 +512,7 @@ def _build(lesson_id, member_ids):
                     lesson=lesson, user=user, level_before=data["cefr_level"], lesson_json=data,
                 )
                 _save_vocabulary(user, data["vocabulary"])
+            lesson_requests.apply_decision(lesson, pending, used_request, declined_requests)
 
 
 def _run_generation(lesson_id, member_ids):
@@ -900,18 +917,6 @@ def lesson_history(user):
     ).select_related("lesson").prefetch_related("lesson__participants__user").order_by("-lesson__completed_at", "-lesson_id")
 
 
-def _theme_chooser(participants, user):
-    ready = [part for part in participants if part.is_ready and part.ready_at]
-    chooser = min(ready, key=lambda part: (part.ready_at, part.user_id), default=None)
-    if not chooser:
-        return None
-    return {
-        "id": str(chooser.user_id),
-        "name": chooser.user.display_name or chooser.user.username,
-        "is_me": chooser.user_id == user.pk,
-    }
-
-
 def history_item(participant, user):
     lesson = participant.lesson
     return {
@@ -920,7 +925,7 @@ def history_item(participant, user):
         "completed_at": lesson.completed_at.isoformat() if lesson.completed_at else None,
         "level_before": participant.level_before,
         "level_after": _level_after(lesson, participant),
-        "theme_chooser": _theme_chooser(lesson.participants.all(), user),
+        "theme_chooser": lesson_requests.chooser_payload(lesson.participants.all(), user, ()),
     }
 
 
@@ -938,7 +943,7 @@ def _mission_for_client(content, chat, unlocked):
     }
 
 
-def lesson_payload(lesson: Lesson, user) -> dict:
+def lesson_payload(lesson: Lesson, user, pending=None) -> dict:
     if lesson.status in (Lesson.Status.GENERATING, Lesson.Status.FAILED, Lesson.Status.ABANDONED):
         return {
             "id": str(lesson.id),
@@ -983,6 +988,8 @@ def lesson_payload(lesson: Lesson, user) -> dict:
     elif participant.is_ready:
         sync_state = "waiting_partner_ready"
     chat = _chat_for_client(lesson, user, content)
+    if pending is None:
+        pending = lesson_requests.pending_requests(lesson.room_id)
 
     return {
         "id": str(lesson.id),
@@ -999,7 +1006,8 @@ def lesson_payload(lesson: Lesson, user) -> dict:
         "partner_ready": bool(peer and peer.is_ready),
         "mission_unlocked": unlocked,
         "me_confirmed": participant.is_completed,
-        "theme_chooser": _theme_chooser([participant, *partners], user),
+        "theme_chooser": lesson_requests.chooser_payload([participant, *partners], user, pending),
+        **lesson_requests.request_state(user, pending),
         "completed_at": lesson.completed_at.isoformat() if lesson.completed_at else None,
         "estimated_minutes": content.get("estimated_minutes", 8),
         "level_before": participant.level_before,

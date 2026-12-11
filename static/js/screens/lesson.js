@@ -5,6 +5,7 @@ import { levelLabel } from "../labels.js";
 import { copyText } from "../clipboard.js";
 import { lessonCopy } from "../lesson-copy.js";
 import { localeFor, localizedText } from "../ui-copy.js";
+import { renderTopicRequests } from "./topic-requests.js";
 
 const STAGES = ["grammar", "vocabulary", "exerciseLabel", "summaryLabel"];
 
@@ -39,6 +40,7 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
   let replayError = false;
   let syncing = false;
   let syncError = "";
+  let topicPanel = null;
 
   function clearPoll() {
     if (pollTimer) {
@@ -579,6 +581,10 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
     );
 
     if (lesson.training_completed || lesson.me_ready || lesson.status === "completed") card.append(drawMission());
+    if (lesson.me_ready && lesson.status !== "completed" && !offline) {
+      topicPanel ??= renderTopicRequests(nativeLang);
+      card.append(topicPanel.node);
+    }
 
     if (lesson.vocabulary?.length) {
       card.append(
@@ -744,6 +750,7 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
     try {
       const data = await (generating ? lessons.current() : lessons.get(lessonId));
       if (!screen.isConnected) return;
+      if (!data.offline) topicPanel?.sync(data.lesson);
       if (generating) {
         if (data.lesson?.id === lessonId) applyLesson(data);
         else await load();

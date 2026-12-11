@@ -4,6 +4,7 @@ import { auth, errorMessage, lessons, request } from "../api.js";
 import { copyText } from "../clipboard.js";
 import { langName, levelLabel } from "../labels.js";
 import { lessonCopy } from "../lesson-copy.js";
+import { renderTopicRequests } from "./topic-requests.js";
 import { localeFor, localizedText, uiCopy } from "../ui-copy.js";
 
 function el(tag, className, text) {
@@ -38,6 +39,8 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
 
   const lessonCard = el("section", "card lesson-card");
   screen.append(lessonCard);
+  const topicPanel = partner && navigator.onLine ? renderTopicRequests(language) : null;
+  if (topicPanel) screen.append(topicPanel.node);
 
   let lessonData = null;
   let lessonError = "";
@@ -70,6 +73,7 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
       try {
         const data = await lessons.current();
         if (!screen.isConnected) return;
+        if (!data.offline) topicPanel?.sync(data);
         const previous = lessonData;
         lessonData = data.lesson;
         offline = Boolean(data.offline);
@@ -120,6 +124,7 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
       generate.type = "button";
       generate.addEventListener("click", generateLesson);
       lessonCard.append(generate);
+      if (!offline) schedulePolling(7000);
       return;
     }
 
@@ -224,6 +229,7 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
   async function loadLesson() {
     try {
       const data = await lessons.current();
+      if (!data.offline) topicPanel?.sync(data);
       lessonData = data.lesson;
       offline = Boolean(data.offline);
       lessonError = "";

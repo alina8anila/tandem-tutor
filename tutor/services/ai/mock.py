@@ -313,8 +313,14 @@ MOCK_MISSIONS = {
 }
 
 
-def generate_theme(**_ignored) -> dict:
-    return deepcopy(MOCK_THEME)
+def generate_theme(*, topic_requests=(), **_ignored) -> dict:
+    theme = deepcopy(MOCK_THEME)
+    used = next((request["rank"] for request in topic_requests if any(
+        word in request["topic"].lower() for word in ("кафе", "კაფე", "café", "coffee")
+    )), 0)
+    theme["used_request"] = used
+    theme["declined_requests"] = list(range(1, used or len(topic_requests) + 1))
+    return theme
 
 
 def generate_user_lesson(
