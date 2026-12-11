@@ -68,10 +68,14 @@ def _call(model: str, prompt: str, schema: type[BaseModel], *, thinking: bool, t
     config = {
         "response_mime_type": "application/json",
         "response_schema": schema,
-        "temperature": temperature,
     }
-    if thinking:
-        config["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    if model.removeprefix("models/") == "gemini-3.8-flash":
+        if thinking:
+            config["thinking_config"] = types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+    else:
+        config["temperature"] = temperature
+        if thinking:
+            config["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
 
     response = _get_client().models.generate_content(
         model=model,
