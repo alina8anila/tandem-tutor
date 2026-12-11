@@ -63,9 +63,15 @@ def grade(user, question, answer):
 
 def placement_level(transcript):
     successful = [probe for probe in transcript if probe["correct"] is True]
+    both_directions = {"translate_to_native", "translate_to_target"}
     for band in (2, 1):
         evidence = [probe for probe in successful if probe["band"] >= band]
         directions = {probe["direction"] for probe in evidence}
-        if directions == {"translate_to_native", "translate_to_target"}:
+        if directions == both_directions:
             return f"{BANDS[band]}.0"
+    if (
+        sum(probe["band"] >= 1 for probe in successful) >= 2
+        and {probe["direction"] for probe in successful} == both_directions
+    ):
+        return "A1.0"
     return "A0.5" if successful else "A0.0"

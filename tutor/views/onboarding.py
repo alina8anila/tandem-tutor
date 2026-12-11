@@ -73,6 +73,8 @@ class CalibrationAnswerView(APIView):
             session = calibration_service.submit_answers(
                 session, serializer.validated_data["answers"],
                 expected_step=serializer.validated_data.get("step"),
+                revise=serializer.validated_data["revise"],
+                revision=serializer.validated_data.get("revision"),
             )
         except CalibrationError as exc:
             return _error(exc)

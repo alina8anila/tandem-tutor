@@ -40,6 +40,8 @@ class SurveySerializer(serializers.Serializer):
 
 class CalibrationAnswerSerializer(serializers.Serializer):
     step = serializers.IntegerField(min_value=1, required=False)
+    revise = serializers.BooleanField(default=False)
+    revision = serializers.CharField(max_length=64, required=False)
     answers = serializers.ListField(
         child=serializers.CharField(max_length=2000, allow_blank=True),
         allow_empty=False,

@@ -56,11 +56,24 @@ export function renderResult({ user, session, onHome, onRecalibrate }) {
   }
   screen.append(factsCard);
 
+  if (Array.isArray(result.probes) && result.probes.length) {
+    const details = el("details", "card");
+    details.append(el("summary", "", t.checkDetails));
+    const list = el("ol", "result__probes");
+    for (const probe of result.probes) {
+      const direction = probe.direction === "translate_to_native" ? t.reading : t.writing;
+      const verdict = probe.correct === null ? t.gradedSkipped : probe.correct ? t.gradedCorrect : t.gradedWrong;
+      list.append(el("li", "", `A${probe.band} · ${direction} · ${verdict}`));
+    }
+    details.append(list);
+    screen.append(details);
+  }
+
   if (words.length) {
     const vocab = el("section", "card");
     vocab.append(el("h2", "", t.ownWords));
     const list = el("ul", "word-list");
-    for (const word of words.slice(0, 12)) {
+    for (const word of words) {
       const item = el("li", "word-list__item");
       item.append(el("span", "word-list__target", word.word_target));
       if (word.word_native) {

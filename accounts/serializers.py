@@ -3,7 +3,6 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -105,15 +104,10 @@ class RegisterSerializer(serializers.Serializer):
                     {"invite_code": "This room is already full."}
                 )
             attrs["room"] = room
-        else:
-            # Публічної реєстрації немає: перший користувач створює кімнату,
-            # усі наступні приєднуються лише за інвайтом.
-            if User.objects.exists():
-                raise PermissionDenied("An invite code is required to sign up.")
-            if not attrs.get("target_lang"):
-                raise serializers.ValidationError(
-                    {"target_lang": "Choose a language to learn."}
-                )
+        elif not attrs.get("target_lang"):
+            raise serializers.ValidationError(
+                {"target_lang": "Choose a language to learn."}
+            )
         return attrs
 
     def create(self, validated_data):
@@ -134,8 +128,6 @@ class RegisterSerializer(serializers.Serializer):
                 # Мову навчання визначає пара, а не клієнт.
                 target_lang = room.lang_b
             else:
-                if User.objects.exists():
-                    raise PermissionDenied("An invite code is required to sign up.")
                 target_lang = validated_data["target_lang"]
                 room = Room.objects.create(
                     lang_a=target_lang, lang_b=OPPOSITE[target_lang]

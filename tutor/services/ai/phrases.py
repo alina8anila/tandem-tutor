@@ -14,6 +14,7 @@ CALIBRATION_COPY = {
         "intro": "Це не іспит. Можна помилятися або пропустити будь-який крок.",
         "step": "Крок",
         "read_prompt": "Переклади речення рідною мовою.",
+        "write_prompt": "Переклади подане речення мовою, яку вивчаєш.",
         "prompts": [
             "Напиши слова, фрази чи вітання, які вже знаєш мовою навчання.",
             "Переклади або вгадай зміст цих фраз.",
@@ -30,6 +31,7 @@ CALIBRATION_COPY = {
         "intro": "ეს გამოცდა არ არის. შეცდომები დასაშვებია და შეგიძლია ნებისმიერი ნაბიჯი გამოტოვო.",
         "step": "ნაბიჯი",
         "read_prompt": "თარგმნე წინადადება შენს მშობლიურ ენაზე.",
+        "write_prompt": "მოცემული წინადადება თარგმნე ენაზე, რომელსაც სწავლობ.",
         "prompts": [
             "დაწერე სიტყვები, ფრაზები ან მისალმებები, რომლებიც შესასწავლ ენაზე უკვე იცი.",
             "თარგმნე ეს ფრაზები ან გამოიცანი მათი მნიშვნელობა.",
@@ -46,6 +48,7 @@ CALIBRATION_COPY = {
         "intro": "This is a placement check. Mistakes are fine, and you can skip any step.",
         "step": "Step",
         "read_prompt": "Translate the sentence into your native language.",
+        "write_prompt": "Translate the sentence below into the language you’re learning.",
         "prompts": [
             "Write any words, phrases or greetings you already know in the language you’re learning.",
             "Translate these phrases or guess what they mean.",

@@ -210,7 +210,7 @@ export const onboarding = {
   },
 };
 
-/** Калібрувальний діалог (3 кроки, сесія живе на сервері). */
+/** Калібрувальний діалог, сесія живе на сервері. */
 export const calibration = {
   start() {
     return request("/calibration/start/", { method: "POST" });
@@ -221,11 +221,11 @@ export const calibration = {
   },
 
   /** answers — масив рядків; довжина залежить від кроку. */
-  async answer(id, answers, step) {
+  async answer(id, answers, step, { revise = false, revision } = {}) {
     const owner = userId;
     const result = await request(`/calibration/${id}/answer/`, {
       method: "POST",
-      body: { answers, step },
+      body: { answers, step, revise, revision },
     });
     if (owner === userId && result.user?.id === owner) rememberUser(result.user);
     return result;

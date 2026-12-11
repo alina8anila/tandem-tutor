@@ -572,6 +572,41 @@ code {
   font-size: 1.02rem;
 }
 
+.calibration__known-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calibration__known-list:empty {
+  display: none;
+}
+
+.calibration__known-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding-inline-start: 12px;
+  border-radius: 18px;
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+
+.calibration__known-item .btn {
+  padding-inline: 12px;
+}
+
+.result__probes {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 0;
+  padding-inline-start: 24px;
+}
+
 .calibration__actions {
   display: grid;
   gap: 10px;

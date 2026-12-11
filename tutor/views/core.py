@@ -13,7 +13,7 @@ from rest_framework.response import Response
 
 STATIC_DIR = Path(settings.BASE_DIR) / "static"
 
-FRONTEND_RELEASE = "20261211-vocabulary"
+FRONTEND_RELEASE = "20261211-calibration-words"
 FRONTEND_MODULES = (
     "api.js",
     "clipboard.js",

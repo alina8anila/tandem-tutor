@@ -332,6 +332,21 @@ class LegacyCalibrationFlowTests(APITestCase):
         assert resumed.data["step"] == 2
         assert len(resumed.data["phrases"]) == 2
 
+    def test_legacy_session_can_revise_saved_translations_and_finish(self):
+        self.answer([""])
+        self.answer(["a", "b"])
+        resumed = self.client.get(detail_url(self.session_id)).data
+
+        revised = self.client.post(answer_url(self.session_id), {
+            "step": 2, "answers": ["c", "d"], "revise": True, "revision": resumed["revision"],
+        }, format="json")
+
+        assert revised.status_code == 200
+        assert revised.data["session"]["progress"] == {"current": 3, "total": 3}
+        assert revised.data["session"]["review"][1]["answers"] == ["c", "d"]
+        assert self.answer(["e"]).data["session"]["status"] == "completed"
+        assert CalibrationSession.objects.get(pk=self.session_id).answers[-1]["answers"] == ["e"]
+
     def test_restart_resets_session(self):
         self.answer(["გამარჯობა"])
 
@@ -440,6 +455,40 @@ class AdaptiveCalibrationFlowTests(APITestCase):
 
         assert self.session["result"]["cefr_level"] == "A1.0"
 
+    def test_two_harder_answers_and_a_basic_answer_in_other_direction_reach_a1(self):
+        for answer in (
+            "", "Як справи?", "მე თბილისში ვცხოვრობ და კაფეში ვმუშაობ.",
+            "не знаю", "", "რომელ საათზე იხსნება მაღაზია?",
+        ):
+            assert self.answer(answer).status_code == 200
+
+        result = self.session["result"]
+        assert result["cefr_level"] == "A1.0"
+        assert [probe["correct"] for probe in result["probes"]] == [True, True, False, None, True]
+
+    def test_step_one_saves_all_entered_words_when_ai_only_recognizes_one(self):
+        self.answer("გამარჯობა\nსად არის კაფე?, მადლობა, გამარჯობა")
+        with patch("tutor.services.calibration.ai_calibration.evaluate", return_value=({
+            "known_words": [
+                {"word_target": "გამარჯობა", "word_native": "привіт"},
+                {"word_target": "სახლი", "word_native": "дім"},
+            ],
+        }, "test")):
+            for _ in range(5):
+                assert self.answer("").status_code == 200
+
+        words = self.session["result"]["known_words"]
+        assert [word["word_target"] for word in words] == ["გამარჯობა", "სად არის კაფე", "მადლობა"]
+        assert words[0]["word_native"] == "привіт"
+        assert Vocabulary.objects.filter(user=self.user, status=Vocabulary.Status.KNOWN).count() == 3
+
+    def test_step_one_saves_words_when_ai_is_unavailable(self):
+        self.answer("გამარჯობა, მადლობა")
+        with patch("tutor.services.calibration.ai_calibration.evaluate", side_effect=AIError("down")):
+            for _ in range(5):
+                assert self.answer("").status_code == 200
+        assert {word["word_target"] for word in self.session["result"]["known_words"]} == {"გამარჯობა", "მადლობა"}
+
     def test_duplicate_answer_after_reload_does_not_skip_a_question(self):
         self.answer("")
         self.answer("Як справи?")
@@ -451,6 +500,46 @@ class AdaptiveCalibrationFlowTests(APITestCase):
         assert self.session["step"] == 3
         assert self.answer("відповідь з іншої вкладки", step=2).status_code == 409
         assert len(CalibrationSession.objects.get(pk=self.id).answers) == 2
+
+    def test_review_returns_saved_questions_and_edits_rebuild_the_adaptive_path(self):
+        self.answer("")
+        self.answer("Як справи?")
+        self.answer("მე თბილისში ვცხოვრობ და კაფეში ვმუშაობ.")
+        resumed = self.client.get(detail_url(self.id)).data
+        assert resumed["step"] == 4
+        assert [item["step"] for item in resumed["review"]] == [1, 2, 3]
+        assert resumed["review"][1]["answers"] == ["Як справи?"]
+        assert "translation" not in resumed["review"][1]["phrases"][0]
+        assert resumed["review"][2]["source"] == {"text": "Я живу в Тбілісі й працюю в кафе."}
+
+        unchanged = {"step": 2, "answers": ["Як справи?"], "revise": True, "revision": resumed["revision"]}
+        response = self.client.post(answer_url(self.id), unchanged, format="json")
+        assert response.data["session"]["revision"] == resumed["revision"]
+
+        changed = {**unchanged, "answers": [""]}
+        response = self.client.post(answer_url(self.id), changed, format="json")
+        assert response.status_code == 200
+        updated = response.data["session"]
+        assert updated["step"] == 3
+        assert updated["prompt"]["difficulty"] == "A0"
+        assert updated["source"] == {"text": "Я хочу води."}
+        assert [item["answers"] for item in updated["review"]] == [[""], [""]]
+        assert self.client.post(answer_url(self.id), unchanged, format="json").status_code == 409
+
+    def test_old_version_with_adaptive_questions_keeps_six_step_progress(self):
+        for _ in range(5):
+            assert self.answer("").status_code == 200
+        CalibrationSession.objects.filter(pk=self.id).update(prompt_version="previous-adaptive")
+
+        resumed = self.client.get(detail_url(self.id)).data
+        assert resumed["adaptive"] is True
+        assert resumed["progress"] == {"current": 6, "total": 6}
+        questions = [
+            (item["source"] or item["phrases"][0])["text"] for item in resumed["review"][1:] + [resumed]
+        ]
+        assert len(set(questions)) == 5
+        assert self.answer("").status_code == 200
+        assert self.session["status"] == "completed"
 
     def test_grading_failure_keeps_same_question_and_uses_ai_when_retried(self):
         self.answer("")

@@ -75,12 +75,26 @@ class RegistrationTests(APITestCase):
         assert response.status_code == 400
         assert "invite_code" in response.data
 
-    def test_registration_without_invite_is_closed_after_first_user(self):
-        register(self.client)
+    def test_registration_without_invite_creates_a_second_room(self):
+        first = register(self.client)
 
         response = register(self.client, username="giorgi", target_lang="uk")
 
-        assert response.status_code == 403
+        assert response.status_code == 201, response.data
+        initial_room = User.objects.get(username="alina").room
+        new_room = User.objects.get(username="giorgi").room
+        assert Room.objects.count() == 2
+        assert initial_room.members.count() == new_room.members.count() == 1
+        assert (new_room.lang_a, new_room.lang_b) == ("uk", "ka")
+        invite = response.data["user"]["room"]["invite_code"]
+        assert invite != first.data["user"]["room"]["invite_code"]
+
+        partner = register(self.client, username="partner", invite_code=invite)
+
+        assert partner.status_code == 201, partner.data
+        assert User.objects.get(username="partner").room == new_room
+        assert initial_room.members.count() == 1
+        assert new_room.members.count() == 2
 
     def test_invalid_invite_code(self):
         register(self.client)
