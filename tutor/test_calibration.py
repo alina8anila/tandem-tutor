@@ -5,6 +5,7 @@ from rest_framework.test import APITestCase
 
 from accounts.models import User
 from tutor.models import CalibrationSession, Room, Vocabulary, normalize_word
+from tutor.services import adaptive_calibration
 from tutor.services.ai.client import AIError
 
 PASSWORD = "Str0ngPass!123"
@@ -648,6 +649,32 @@ class AdaptiveCalibrationFlowTests(APITestCase):
                 if index < 4:
                     assert self.session["prompt"]["difficulty"] == "A0"
         assert self.session["result"]["cefr_level"] == "A0.0"
+
+
+class MockGradingTests(APITestCase):
+    """Мок має зараховувати рівнозначний переклад, а не валити все підряд."""
+
+    def setUp(self):
+        self.user = make_user(target_lang="uk", script_literacy="fluent")
+        self.question = {
+            "direction": "translate_to_target",
+            "text": "მე თბილისში ვცხოვრობ და კაფეში ვმუშაობ.",
+            "translation": "Я живу в Тбілісі й працюю в кафе.",
+            "answer_transliteration": "ya zhyvu v tbilisi i pratsiuiu v kafe.",
+        }
+
+    def test_equivalent_synonym_is_accepted(self):
+        assert adaptive_calibration.grade(
+            self.user, self.question, "Я живу в Тбілісі та працюю в кафе."
+        ) is True
+
+    def test_changed_negation_is_rejected(self):
+        assert adaptive_calibration.grade(
+            self.user, self.question, "Я не живу в Тбілісі й не працюю в кафе."
+        ) is False
+
+    def test_unrelated_answer_is_rejected(self):
+        assert adaptive_calibration.grade(self.user, self.question, "зовсім інше") is False
 
 
 class TopicsStepTests(APITestCase):

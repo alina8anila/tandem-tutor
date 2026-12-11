@@ -10,7 +10,14 @@ class HealthTests(TestCase):
         response = self.client.get(reverse("tutor:health"))
 
         assert response.status_code == 200
-        assert response.json() == {"status": "ok", "db": "ok"}
+        assert response.json() == {"status": "ok", "db": "ok", "ai_mode": "mock"}
+
+    def test_health_reports_real_ai_mode(self):
+        with self.settings(AI_MOCK=False, AI_ENABLED=True):
+            response = self.client.get(reverse("tutor:health"))
+
+        assert response.status_code == 200
+        assert response.json()["ai_mode"] == "real"
 
 
 class SpaShellTests(TestCase):

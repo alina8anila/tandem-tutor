@@ -88,7 +88,11 @@ def evaluate_drill(
     bound = explanation_lang or native_lang or "en"
     if use_mock():
         return (
-            mock.evaluate_drill(accepted_answers=drill.get("accepted_answers") or [], explanation_lang=bound),
+            mock.evaluate_drill(
+                accepted_answers=drill.get("accepted_answers") or [],
+                answer=answer,
+                explanation_lang=bound,
+            ),
             mock.MOCK_MODEL,
         )
 

@@ -1,6 +1,8 @@
 """Детермінований мок AI: тести й локальна робота без ключа."""
 
+import re
 from copy import deepcopy
+from difflib import SequenceMatcher
 
 from tutor.models import normalize_word
 from tutor.services.ai.phrases import calibration_copy, fallback_phrases
@@ -412,13 +414,56 @@ def generate_user_lesson(
     }
 
 
+_WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+NEGATIONS = frozenset({"не", "ні", "немає", "no", "not", "dont", "don't", "არ", "არა"})
+
+
+def _tokens(text: str) -> list[str]:
+    return _WORD_RE.findall((text or "").lower())
+
+
+def _mock_matches(answer: str, accepted_answers: list[str]) -> bool:
+    """Наближений локальний збіг для мок-режиму.
+
+    Мок не має Gemini, тож зараховуємо відповідь, якщо послідовність слів
+    збігається майже повністю. Це прибирає хибні «неправильно» на кшталт
+    «та» замість «й», але не пропускає зміну заперечення чи інший зміст.
+    """
+    answer_tokens = _tokens(answer)
+    if not answer_tokens:
+        return False
+    answer_negated = any(token in NEGATIONS for token in answer_tokens)
+    for accepted in accepted_answers:
+        accepted_tokens = _tokens(accepted)
+        if not accepted_tokens:
+            continue
+        if answer_tokens == accepted_tokens:
+            return True
+        if answer_negated != any(token in NEGATIONS for token in accepted_tokens):
+            continue
+        if SequenceMatcher(None, answer_tokens, accepted_tokens).ratio() >= 0.7:
+            return True
+    return False
+
+
 def evaluate_drill(
     *,
     accepted_answers: list[str],
+    answer: str = "",
     explanation_lang: str = "en",
     **_ignored,
 ) -> dict:
     corrected = (accepted_answers or [""])[0]
+    if _mock_matches(answer, accepted_answers or []):
+        return {
+            "is_correct": True,
+            "feedback": {
+                "uk": "Правильно!",
+                "ka": "სწორია!",
+                "en": "Correct!",
+            }[explanation_lang],
+            "corrected_version": "",
+        }
     return {
         "is_correct": False,
         "feedback": {

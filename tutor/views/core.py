@@ -55,7 +55,12 @@ def health(request):
     except Exception:  # noqa: BLE001 - health не має падати
         db_ok = False
 
-    payload = {"status": "ok" if db_ok else "degraded", "db": "ok" if db_ok else "error"}
+    ai_mode = "mock" if settings.AI_MOCK or not settings.AI_ENABLED else "real"
+    payload = {
+        "status": "ok" if db_ok else "degraded",
+        "db": "ok" if db_ok else "error",
+        "ai_mode": ai_mode,
+    }
     code = status.HTTP_200_OK if db_ok else status.HTTP_503_SERVICE_UNAVAILABLE
     return Response(payload, status=code)
 
