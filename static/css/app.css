@@ -1003,3 +1003,98 @@ textarea.field__input {
 .topic-requests__suggestions:empty {
   display: none;
 }
+
+.vocabulary__body,
+.vocabulary__editor {
+  display: grid;
+  gap: 14px;
+}
+
+.vocabulary__tabs,
+.vocabulary__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vocabulary__tabs .btn {
+  flex: 1;
+}
+
+.vocabulary__ratings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 520px) {
+  .vocabulary__ratings {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.vocabulary__ratings .btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.vocabulary__rating-delay {
+  font-size: 0.8em;
+  font-weight: 400;
+}
+
+.vocabulary__tabs [aria-pressed="true"] {
+  background: var(--accent-soft);
+}
+
+.vocabulary__home {
+  justify-self: start;
+}
+
+.flashcard {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: 210px;
+  padding: 24px;
+  color: var(--text);
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.flashcard__term {
+  font-size: clamp(1.35rem, 5vw, 2rem);
+  font-weight: 650;
+}
+
+.flashcard__translation {
+  font-size: 1.1rem;
+}
+
+.vocabulary__progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.vocabulary__item > * {
+  display: block;
+  margin-top: 4px;
+}
+
+.vocabulary__editor {
+  margin-top: 12px;
+}
+
+.vocabulary__message:empty,
+.vocabulary [hidden] {
+  display: none;
+}

@@ -2,6 +2,7 @@ from django.urls import include, path
 
 from accounts.views import MeView
 from tutor import views
+from tutor.views.vocabulary import VocabularyDetailView, VocabularyDueView, VocabularyReviewView, VocabularyView
 from tutor.views.lessons import (
     LessonHistoryView, LessonMissionConfirmView, LessonReadyView, LessonReplayView,
     LessonRequestDetailView, LessonRequestView,
@@ -10,6 +11,10 @@ from tutor.views.lessons import (
 app_name = "tutor"
 
 urlpatterns = [
+    path("vocabulary/", VocabularyView.as_view(), name="vocabulary"),
+    path("vocabulary/due/", VocabularyDueView.as_view(), name="vocabulary-due"),
+    path("vocabulary/<int:word_id>/", VocabularyDetailView.as_view(), name="vocabulary-detail"),
+    path("vocabulary/<int:word_id>/review/", VocabularyReviewView.as_view(), name="vocabulary-review"),
     path("lesson-requests/", LessonRequestView.as_view(), name="lesson-requests"),
     path("lesson-requests/<int:request_id>/", LessonRequestDetailView.as_view(), name="lesson-request"),
     path("health/", views.health, name="health"),

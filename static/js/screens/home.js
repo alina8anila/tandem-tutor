@@ -5,6 +5,7 @@ import { copyText } from "../clipboard.js";
 import { langName, levelLabel } from "../labels.js";
 import { lessonCopy } from "../lesson-copy.js";
 import { renderTopicRequests } from "./topic-requests.js";
+import { vocabularyLink } from "./vocabulary.js";
 import { localeFor, localizedText, uiCopy } from "../ui-copy.js";
 
 function el(tag, className, text) {
@@ -14,7 +15,7 @@ function el(tag, className, text) {
   return node;
 }
 
-export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
+export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVocabulary }) {
   const language = user.native_lang;
   const { home: t, common } = uiCopy(language);
   const locale = localeFor(language);
@@ -39,6 +40,7 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson }) {
 
   const lessonCard = el("section", "card lesson-card");
   screen.append(lessonCard);
+  screen.append(vocabularyLink(user, onVocabulary));
   const topicPanel = partner && navigator.onLine ? renderTopicRequests(language) : null;
   if (topicPanel) screen.append(topicPanel.node);
 

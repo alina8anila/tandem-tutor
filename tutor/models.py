@@ -148,6 +148,7 @@ class Vocabulary(models.Model):
     last_practiced = models.DateTimeField(null=True, blank=True)
     next_review_at = models.DateTimeField(null=True, blank=True)
     interval_days = models.PositiveIntegerField(default=0)
+    review_state = models.JSONField(default=dict, blank=True)
     ease = models.FloatField(default=2.5)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -165,6 +166,22 @@ class Vocabulary(models.Model):
     def save(self, *args, **kwargs):
         self.word_key = normalize_word(self.word_target)
         super().save(*args, **kwargs)
+
+
+class VocabularyReview(models.Model):
+    class Result(models.TextChoices):
+        AGAIN = "again", "Ще раз"
+        HARD = "hard", "Важко"
+        GOOD = "good", "Добре"
+        EASY = "easy", "Легко"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    word = models.ForeignKey(Vocabulary, on_delete=models.CASCADE, related_name="reviews")
+    result = models.CharField(max_length=5, choices=Result.choices)
+    reviewed_on = models.DateField()
+
+    class Meta:
+        indexes = [models.Index(fields=["word", "reviewed_on"], name="vocab_review_word_day_idx")]
 
 
 class Lesson(models.Model):

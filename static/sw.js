@@ -5,7 +5,7 @@
  *  - API: network-only (свіжість важливіша за офлайн-читання).
  */
 
-const VERSION = "tandem-v0.14.2";
+const VERSION = "tandem-v0.15.2";
 const SHELL = [
   "/",
   "/offline.html",
@@ -24,6 +24,7 @@ const SHELL = [
   "/static/js/screens/lesson.js",
   "/static/js/screens/survey.js",
   "/static/js/screens/topic-requests.js",
+  "/static/js/screens/vocabulary.js",
   "/static/js/screens/calibration.js",
   "/static/js/screens/result.js",
   "/static/icons/favicon-32.png",
@@ -95,7 +96,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  const appPage = url.pathname === "/" || /^\/lesson\/[0-9a-f-]{36}\/$/i.test(url.pathname);
+  const appPage = ["/", "/vocabulary/"].includes(url.pathname) || /^\/lesson\/[0-9a-f-]{36}\/$/i.test(url.pathname);
   if (request.mode === "navigate" && appPage) {
     event.respondWith(networkFirst(request, ["/", "/offline.html"]));
   } else if (url.pathname.startsWith("/static/") || SHELL.includes(url.pathname)) {

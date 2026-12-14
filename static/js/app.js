@@ -11,6 +11,7 @@ import { renderHome } from "./screens/home.js";
 import { renderLesson } from "./screens/lesson.js";
 import { renderResult } from "./screens/result.js";
 import { renderSurvey } from "./screens/survey.js";
+import { renderVocabulary } from "./screens/vocabulary.js";
 
 const root = document.getElementById("app-root");
 const statusEl = document.getElementById("server-status");
@@ -90,6 +91,10 @@ function showHome(user) {
       user,
       onLogout: showAuth,
       onRecalibrate: () => showCalibration(user),
+      onVocabulary: () => {
+        history.pushState(null, "", "/vocabulary/");
+        showVocabulary(user);
+      },
       onOpenLesson: (id) => {
         history.pushState(null, "", `/lesson/${id}/`);
         showLesson(user, id);
@@ -101,6 +106,11 @@ function showHome(user) {
 function showLesson(user, lessonId) {
   setLanguage(user);
   show(renderLesson({ lessonId, nativeLang: user.native_lang, targetLang: user.target_lang, onExit: () => showHome(user) }));
+}
+
+function showVocabulary(user) {
+  setLanguage(user);
+  show(renderVocabulary({ user, onExit: () => showHome(user) }));
 }
 
 function route(user) {
@@ -116,6 +126,7 @@ function route(user) {
   } else {
     const match = location.pathname.match(lessonPath);
     if (match) showLesson(user, match[1]);
+    else if (location.pathname === "/vocabulary/") showVocabulary(user);
     else showHome(user);
   }
 }
@@ -161,7 +172,7 @@ window.addEventListener("popstate", () => route(currentUser));
 
 window.addEventListener("online", async () => {
   checkHealth();
-  if (!document.querySelector(".offline-lesson")) return;
+  if (!document.querySelector(".offline-lesson, .offline-vocabulary")) return;
   const me = await auth.restore();
-  if (me && document.querySelector(".offline-lesson")) route(me);
+  if (me && document.querySelector(".offline-lesson, .offline-vocabulary")) route(me);
 });

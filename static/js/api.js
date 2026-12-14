@@ -334,6 +334,113 @@ export const topicRequests = {
   remove: (id) => request(`/lesson-requests/${id}/`, { method: "DELETE" }),
 };
 
+const reviewSync = new Map();
+
+function reviewQueue(owner) {
+  return readOffline(`tandem.vocabulary-reviews.${owner}`) || [];
+}
+
+function saveReviewQueue(owner, queue) {
+  saveOffline(`tandem.vocabulary-reviews.${owner}`, queue.length ? queue : null);
+}
+
+async function sendReview(entry) {
+  return request(`/vocabulary/${entry.id}/review/`, { method: "POST", body: entry.rating });
+}
+
+function removeCachedCard(owner, id) {
+  const key = `tandem.vocabulary-deck.${owner}`;
+  const deck = readOffline(key);
+  if (!deck) return;
+  const cards = deck.cards.filter((card) => card.id !== id);
+  saveOffline(key, { ...deck, cards, count: cards.length });
+}
+
+function syncVocabularyReviews() {
+  const owner = userId;
+  if (owner == null || !navigator.onLine || offlineSession) return Promise.resolve(false);
+  if (reviewSync.has(owner)) return reviewSync.get(owner);
+  const sync = (async () => {
+    while (owner === userId) {
+      const entry = reviewQueue(owner)[0];
+      if (!entry) return true;
+      try {
+        await sendReview(entry);
+        removeCachedCard(owner, entry.id);
+      } catch (error) {
+        if (error.status !== 404 && !["vocabulary_not_due", "vocabulary_not_learning"].includes(error.data?.code)) {
+          if (error.status === 0) return false;
+          throw error;
+        }
+        removeCachedCard(owner, entry.id);
+      }
+      saveReviewQueue(owner, reviewQueue(owner).filter((item) => item.rating.review_id !== entry.rating.review_id));
+    }
+    return false;
+  })().finally(() => reviewSync.delete(owner));
+  reviewSync.set(owner, sync);
+  return sync;
+}
+
+export const vocabulary = {
+  async due() {
+    const owner = userId;
+    const key = `tandem.vocabulary-deck.${owner}`;
+    const cached = () => {
+      const data = owner == null ? null : readOffline(key);
+      if (!data) throw networkError();
+      const queued = new Set(reviewQueue(owner).map((entry) => entry.id));
+      const cards = data.cards.filter((card) => !queued.has(card.id));
+      return { ...data, cards, count: cards.length, next_learning_at: null, offline: true };
+    };
+    if (!navigator.onLine || offlineSession) return cached();
+    try {
+      if (!await syncVocabularyReviews()) return cached();
+      const data = await request("/vocabulary/due/");
+      if (owner != null && owner === userId) saveOffline(key, data);
+      return data;
+    } catch (error) {
+      if (error.status !== 0) throw error;
+      return cached();
+    }
+  },
+  list(query) {
+    return request(`/vocabulary/?${new URLSearchParams(query)}`);
+  },
+  add(fields) {
+    return request("/vocabulary/", { method: "POST", body: fields });
+  },
+  update(id, fields) {
+    return request(`/vocabulary/${id}/`, { method: "PATCH", body: fields });
+  },
+  remove(id) {
+    return request(`/vocabulary/${id}/`, { method: "DELETE" });
+  },
+  syncReviews: syncVocabularyReviews,
+  async review(id, result) {
+    const owner = userId;
+    const reviewId = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const entry = { id, rating: { result, review_id: reviewId } };
+    saveReviewQueue(owner, [...reviewQueue(owner), entry]);
+    if (!reviewQueue(owner).some((item) => item.rating.review_id === entry.rating.review_id)) {
+      if (!navigator.onLine || offlineSession) throw networkError();
+      await sendReview(entry);
+      removeCachedCard(owner, id);
+      return { offline: false };
+    }
+    try {
+      return { offline: !await syncVocabularyReviews() };
+    } catch (error) {
+      if (error.status >= 400 && error.status < 500 && error.status !== 429
+          && error.data?.code !== "vocabulary_daily_limit" && reviewQueue(owner)[0]?.rating.review_id === entry.rating.review_id) {
+        saveReviewQueue(owner, reviewQueue(owner).filter((item) => item.rating.review_id !== entry.rating.review_id));
+      }
+      throw error;
+    }
+  },
+};
+
 async function updatePairLesson(id, action) {
   const owner = userId;
   const data = await request(`/lessons/${id}/${action}/`, { method: "POST" });
