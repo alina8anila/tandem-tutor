@@ -13,7 +13,7 @@ from rest_framework.response import Response
 
 STATIC_DIR = Path(settings.BASE_DIR) / "static"
 
-FRONTEND_RELEASE = "20261215-vocabulary-units"
+FRONTEND_RELEASE = "20261215-lesson-help"
 FRONTEND_MODULES = (
     "api.js",
     "clipboard.js",
@@ -24,6 +24,7 @@ FRONTEND_MODULES = (
     "screens/calibration.js",
     "screens/home.js",
     "screens/lesson.js",
+    "screens/lesson-help.js",
     "screens/result.js",
     "screens/survey.js",
     "screens/topic-requests.js",

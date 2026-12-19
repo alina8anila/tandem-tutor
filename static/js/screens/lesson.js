@@ -5,6 +5,7 @@ import { levelLabel } from "../labels.js";
 import { copyText } from "../clipboard.js";
 import { lessonCopy } from "../lesson-copy.js";
 import { localeFor, localizedText } from "../ui-copy.js";
+import { renderLessonHelp } from "./lesson-help.js";
 import { renderTopicRequests } from "./topic-requests.js";
 
 const STAGES = ["grammar", "vocabulary", "exerciseLabel", "summaryLabel"];
@@ -41,6 +42,14 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
   let syncing = false;
   let syncError = "";
   let topicPanel = null;
+  const help = renderLessonHelp({
+    locale,
+    targetLang,
+    getContext: () => ({
+      lesson,
+      exercise: stage === 2 ? drills().find(({ id }) => id === currentDrillId)?.prompt : "",
+    }),
+  });
 
   function clearPoll() {
     if (pollTimer) {
@@ -679,6 +688,7 @@ export function renderLesson({ lessonId, nativeLang, targetLang, onExit }) {
     if (offline) fragment.append(el("p", "notice notice--calm offline-lesson", t.offline));
     fragment.append(progressBar());
     fragment.append(header());
+    if (stage < 3) fragment.append(help);
     const renderStage = [drawGrammar, drawWords, drawDrills, drawSummary][stage];
     fragment.append(renderStage());
 

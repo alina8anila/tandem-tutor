@@ -1004,6 +1004,28 @@ textarea.field__input {
   display: none;
 }
 
+.lesson-help__contents {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.lesson-help__contents .btn {
+  justify-self: start;
+}
+
+.lesson-help__contents textarea {
+  min-height: 72px;
+}
+
+.lesson-help__status {
+  margin: 0;
+}
+
+.lesson-help__status:empty {
+  display: none;
+}
+
 .vocabulary__body,
 .vocabulary__editor {
   display: grid;
