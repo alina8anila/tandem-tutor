@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: tandem-tutor
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      python manage.py collectstatic --noinput &&
+      python manage.py check --deploy --fail-level WARNING
+    startCommand: >-
+      : "${DATABASE_URL:?Set the pooled Neon connection URL}"
+      "${DATABASE_URL_UNPOOLED:?Set the direct Neon connection URL}"
+      "${GEMINI_API_KEY:?Set the Gemini API key}" &&
+      DATABASE_URL="$DATABASE_URL_UNPOOLED" python manage.py migrate --noinput &&
+      exec gunicorn config.wsgi:application --bind "0.0.0.0:$PORT" --workers 1 --threads 4 --timeout 120
+    healthCheckPath: /api/v1/health/
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - key: DEBUG
+        value: "0"
+      - key: SECRET_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: AI_ENABLED
+        value: "1"
+      - key: AI_MOCK
+        value: "0"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: GEMINI_MODEL_LIGHT
+        sync: false

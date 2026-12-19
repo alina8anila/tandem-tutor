@@ -38,6 +38,14 @@ ALLOWED_HOSTS = env("ALLOWED_HOSTS")
 CSRF_TRUSTED_ORIGINS = env("CSRF_TRUSTED_ORIGINS")
 CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS")
 
+if not DEBUG:
+    render_host = env.str("RENDER_EXTERNAL_HOSTNAME", default="")
+    render_url = env.str("RENDER_EXTERNAL_URL", default="")
+    if render_host:
+        ALLOWED_HOSTS.append(render_host)
+    if render_url:
+        CSRF_TRUSTED_ORIGINS.append(render_url)
+
 # --- Застосунки -------------------------------------------------------------
 
 INSTALLED_APPS = [

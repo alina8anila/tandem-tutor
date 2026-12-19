@@ -558,9 +558,9 @@ LL/                               # корінь репозиторію
 
 ## 9. Деплой: Render + Neon
 
-> **Коли деплоїмо:** свідомо відкладено до **Етапу 6** (див. 12). До того все розробляється й перевіряється локально. Локальна БД — **Neon Postgres** (проєкт прив'язаний через Neon CLI, `DATABASE_URL` у `.env`), щоб partial unique index і поведінка БД збігалися. PWA на реальному телефоні теж перевіряємо лише після деплою (HTTPS) — це прийнятний ризик для проєкту на двох людей. На Етапі 6 створюємо окрему прод-гілку Neon, щоб не змішувати її з локальною розробкою.
+Етап 6 використовує гілку Neon `production` у Render і `development` локально. PWA на телефонах перевіряємо за HTTPS-адресою Render.
 
-- **Web service:** Python, build `pip install -r requirements.txt && python manage.py collectstatic --noinput`, start `python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120`.
+- **Web service** описаний у `render.yaml`. Білд встановлює залежності, збирає статику й запускає `check --deploy`. Старт застосовує міграції через пряме підключення `DATABASE_URL_UNPOOLED` і запускає Gunicorn з одним процесом і чотирма потоками.
 - **DB:** Neon Postgres, `DATABASE_URL` з `?sslmode=require`; `CONN_MAX_AGE=0` (pooler Neon), `OPTIONS={"sslmode": "require"}`.
 - **Статика:** WhiteNoise + `CompressedManifestStaticFilesStorage`; `STATIC_ROOT` заповнюється на білді.
 - **Env:** `SECRET_KEY`, `DEBUG=0`, `ALLOWED_HOSTS`, `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODEL_LIGHT`, `AI_ENABLED`, `AI_MOCK`, `SENTRY_DSN` (опційно), `CORS_ALLOWED_ORIGINS` (тільки dev).
