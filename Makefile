@@ -1,7 +1,7 @@
 PYTHON := .venv/bin/python
 PIP := .venv/bin/pip
 
-.PHONY: install install-dev run migrate makemigrations test check icons shell
+.PHONY: install install-dev run migrate makemigrations test check icons shell backup_db verify_backup
 
 install:
 	python3.12 -m venv .venv
@@ -32,3 +32,9 @@ icons:
 
 shell:
 	$(PYTHON) manage.py shell
+
+backup_db:
+	$(PYTHON) scripts/backup_db.py backup
+
+verify_backup:
+	$(PYTHON) scripts/backup_db.py verify "$(BACKUP_FILE)" --branch "$(RESTORE_BRANCH)" --database "$(RESTORE_DATABASE)"

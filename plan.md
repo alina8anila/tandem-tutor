@@ -529,7 +529,7 @@ LL/                               # корінь репозиторію
 │   ├── schemas.py                # Pydantic-схеми для Gemini
 │   ├── services/ai/              # client.py, calibration.py, lesson.py, drill_check.py
 │   ├── prompts/                  # версійовані промпти
-│   ├── management/commands/      # seed_demo.py, backup_db.py
+│   ├── management/commands/      # seed_demo.py
 │   └── tests/
 ├── templates/
 │   └── index.html                # SPA + catch-all
@@ -542,7 +542,8 @@ LL/                               # корінь репозиторію
 │   ├── icons/
 │   └── fonts/
 ├── scripts/
-│   └── generate_icons.py         # PNG-іконки без сторонніх бібліотек
+│   ├── generate_icons.py         # PNG-іконки без сторонніх бібліотек
+│   └── backup_db.py              # архів production і пробне відновлення
 ├── manage.py
 ├── pytest.ini
 ├── requirements.txt
@@ -565,7 +566,7 @@ LL/                               # корінь репозиторію
 - **Статика:** WhiteNoise + `CompressedManifestStaticFilesStorage`; `STATIC_ROOT` заповнюється на білді.
 - **Env:** `SECRET_KEY`, `DEBUG=0`, `ALLOWED_HOSTS`, `DATABASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODEL_LIGHT`, `AI_ENABLED`, `AI_MOCK`, `SENTRY_DSN` (опційно), `CORS_ALLOWED_ORIGINS` (тільки dev).
 - **Холодні старти:** безкоштовний Render засинає через ~15 хв; перший запит — 30–60 с. Пом'якшення: SW віддає shell одразу, екран «Сервер прокидається…», оптимістичний UI з кешу. Пінгування аптайму — за бажанням, з урахуванням ліміту годин.
-- **Бекапи:** `python manage.py dumpdata` (або `pg_dump`) раз на тиждень у приватне сховище; команда `backup_db` у Makefile. Для 2 людей цього достатньо.
+- **Бекапи:** `make backup_db` створює архів `production` через `pg_dump`. Запускаємо вручну раз на тиждень і зберігаємо копію у приватному сховищі. `make verify_backup` пробно відновлює архів у порожній базі на окремій гілці Neon.
 - **Час:** `TIME_ZONE="Europe/Kyiv"`, `USE_TZ=True` (інакше стрік з'їде на межі доби).
 - **Логи:** stdout; health-check `/api/v1/health/`.
 - **Медіа:** не потрібні (немає завантажень) — не налаштовуємо.
