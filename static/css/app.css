@@ -412,6 +412,58 @@ h2 {
   color: var(--text-muted);
 }
 
+.profile-screen__heading {
+  padding: clamp(16px, 4vw, 24px);
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  background: var(--accent-soft);
+}
+
+.profile-screen__heading h1 {
+  margin: 4px 0 6px;
+  font-size: clamp(1.7rem, 7vw, 2.2rem);
+  line-height: 1.1;
+}
+
+.profile-screen__invite-status:empty {
+  display: none;
+}
+
+.home__profile {
+  justify-self: start;
+}
+
+.profile-screen__back {
+  justify-self: start;
+}
+
+.profile-screen__heading,
+.profile-screen__partner-name {
+  overflow-wrap: anywhere;
+}
+
+.profile-screen__partner {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.profile-screen__partner h2,
+.profile-screen__partner-name,
+.profile-screen__account .account-delete {
+  margin: 0;
+}
+
+.profile-screen__partner-name {
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+
+.profile-screen__account {
+  display: grid;
+  gap: 14px;
+}
+
 .facts {
   margin: 0;
   display: grid;

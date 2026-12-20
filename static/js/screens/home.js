@@ -1,7 +1,6 @@
-/* Головний екран: урок дня, профіль, кімната, партнер. */
+/* Головний екран: урок дня, словник, історія та побажання теми. */
 
-import { auth, errorMessage, lessons, request } from "../api.js";
-import { copyText } from "../clipboard.js";
+import { errorMessage, lessons } from "../api.js";
 import { langName, levelLabel } from "../labels.js";
 import { lessonCopy } from "../lesson-copy.js";
 import { renderTopicRequests } from "./topic-requests.js";
@@ -15,57 +14,7 @@ function el(tag, className, text) {
   return node;
 }
 
-function accountDeletion(t, onLogout) {
-  const details = el("details", "account-delete");
-  const form = el("form", "account-delete__form");
-  const field = el("label", "field");
-  const password = el("input", "field__input");
-  password.type = "password";
-  password.name = "current-password";
-  password.autocomplete = "current-password";
-  password.required = true;
-  field.append(el("span", "field__label", t.deletePassword), password);
-  const actions = el("div", "account-delete__actions");
-  const cancel = el("button", "btn btn--quiet", t.deleteCancel);
-  cancel.type = "button";
-  const submit = el("button", "btn btn--quiet account-delete__confirm", t.deleteConfirm);
-  submit.type = "submit";
-  const message = el("p", "alert");
-  message.setAttribute("role", "alert");
-  message.hidden = true;
-  actions.append(cancel, submit);
-  form.append(el("p", "muted", t.deleteAccountWarning), field, message, actions);
-  details.append(el("summary", "", t.deleteAccount), form);
-
-  cancel.addEventListener("click", () => { details.open = false; });
-  details.addEventListener("toggle", () => {
-    if (details.open) return;
-    form.reset();
-    message.hidden = true;
-  });
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (submit.disabled) return;
-    cancel.disabled = submit.disabled = true;
-    password.readOnly = true;
-    submit.textContent = t.deletingAccount;
-    message.hidden = true;
-    try {
-      await auth.deleteAccount(password.value);
-      onLogout();
-    } catch (error) {
-      message.textContent = error.data?.code === "account_password_incorrect" ? t.deleteWrongPassword : errorMessage(error);
-      message.hidden = false;
-    } finally {
-      form.reset();
-      password.readOnly = cancel.disabled = submit.disabled = false;
-      submit.textContent = t.deleteConfirm;
-    }
-  });
-  return details;
-}
-
-export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVocabulary }) {
+export function renderHome({ user, onProfile, onOpenLesson, onVocabulary }) {
   const language = user.native_lang;
   const { home: t, common } = uiCopy(language);
   const locale = localeFor(language);
@@ -84,13 +33,15 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVoca
     el("h1", "home__name", displayName),
     el("p", "home__lead", t.learning(langName(user.target_lang, language)))
   );
-  screen.append(header);
+  const profile = el("button", "btn btn--quiet home__profile", t.profile);
+  profile.type = "button";
+  profile.addEventListener("click", onProfile);
+  screen.append(header, profile);
 
   // --- Урок дня -------------------------------------------------------------
 
   const lessonCard = el("section", "card lesson-card");
-  screen.append(lessonCard);
-  screen.append(vocabularyLink(user, onVocabulary));
+  screen.append(lessonCard, vocabularyLink(user, onVocabulary));
   const topicPanel = partner && navigator.onLine ? renderTopicRequests(language) : null;
   if (topicPanel) screen.append(topicPanel.node);
 
@@ -132,7 +83,6 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVoca
         lessonError = "";
         if (previous && !lessonData && !offline) {
           loadHistory(1);
-          auth.me().then(updateProfile).catch(() => {});
         }
       } catch (error) {
         lessonError = errorMessage(error);
@@ -168,7 +118,10 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVoca
         lessonCard.append(el("p", "muted", chooserLabel(latestCompleted.theme_chooser)));
       }
       if (!room.is_full) {
-        lessonCard.append(el("p", "muted", t.partnerRequired));
+        const invite = el("button", "btn btn--primary btn--wide", common.invite);
+        invite.type = "button";
+        invite.addEventListener("click", onProfile);
+        lessonCard.append(el("p", "muted", t.partnerRequired), invite);
         return;
       }
       lessonCard.append(el("p", "muted", t.dialogue));
@@ -295,35 +248,8 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVoca
   drawLesson();
   loadLesson();
 
-  // --- Профіль --------------------------------------------------------------
-
-  const profile = el("section", "card");
-  profile.append(el("h2", "", t.profile));
-  const facts = el("dl", "facts");
-  const rows = [
-    [t.target, langName(user.target_lang, language)],
-    [t.native, langName(user.native_lang, language)],
-    [common.level, levelLabel(user.cefr_level)],
-    [t.streak, t.days(room.streak_days || 0)],
-  ];
-  const values = new Map();
-  for (const [term, value] of rows) {
-    const row = el("div", "facts__row");
-    const cell = el("dd", "", value);
-    values.set(term, cell);
-    row.append(el("dt", "", term), cell);
-    facts.append(row);
-  }
-  profile.append(facts, accountDeletion(t, onLogout));
-  screen.append(profile);
-
-  function updateProfile(profile) {
-    if (!screen.isConnected) return;
-    values.get(common.level).textContent = levelLabel(profile.cefr_level);
-    values.get(t.streak).textContent = t.days(profile.room?.streak_days || 0);
-  }
-
   const history = el("details", "card lesson-history");
+  history.open = true;
   history.append(el("summary", "", pair.history));
   const historyList = el("ul", "word-list lesson-history__list");
   const historyStatus = el("p", "muted");
@@ -357,7 +283,11 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVoca
         button.type = "button";
         button.addEventListener("click", () => onOpenLesson(item.id));
         row.append(button);
-        if (item.completed_at) row.append(el("span", "muted", dateFormat.format(new Date(item.completed_at))));
+        if (item.completed_at) {
+          const date = el("time", "muted", dateFormat.format(new Date(item.completed_at)));
+          date.dateTime = item.completed_at;
+          row.append(date);
+        }
         if (item.level_after && item.level_after !== item.level_before) {
           row.append(el("span", "muted", pair.levelChange(levelLabel(item.level_before), levelLabel(item.level_after))));
         }
@@ -379,120 +309,13 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVoca
     }
   }
 
-  history.addEventListener("toggle", () => {
-    if (history.open && nextPage === 1) loadHistory(1);
-  });
-  if (partner && navigator.onLine) {
+  if (navigator.onLine) {
     loadHistory(1);
-    auth.me().then(updateProfile).catch(() => {});
-  }
-
-  // --- Кімната --------------------------------------------------------------
-
-  const roomCard = el("section", "card");
-  roomCard.append(el("h2", "", t.room));
-
-  if (room.is_full) {
-    const done = el("p", "notice notice--ok");
-    done.textContent = partner
-      ? t.together(partner.display_name || partner.username)
-      : t.roomFull;
-    roomCard.append(done);
   } else {
-    roomCard.append(
-      el("p", "muted", t.share)
-    );
-
-    const invite = el("div", "invite");
-    invite.append(el("code", "invite__code", room.invite_code || "—"));
-
-    const copyBtn = el("button", "btn btn--ghost", common.copy);
-    copyBtn.type = "button";
-    copyBtn.addEventListener("click", async () => {
-      const ok = await copyText(room.invite_code || "");
-      copyBtn.textContent = ok ? common.copied : common.copyFailed;
-      setTimeout(() => {
-        copyBtn.textContent = common.copy;
-      }, 1800);
-    });
-    invite.append(copyBtn);
-    roomCard.append(invite);
-
-    const rotate = el("button", "btn btn--quiet", t.rotate);
-    rotate.type = "button";
-    rotate.addEventListener("click", async () => {
-      rotate.disabled = true;
-      try {
-        const updated = await request("/room/rotate-invite/", { method: "POST" });
-        room.invite_code = updated.invite_code;
-        const codeEl = invite.querySelector(".invite__code");
-        if (codeEl) codeEl.textContent = updated.invite_code;
-      } catch {
-        rotate.textContent = t.rotateFailed;
-      } finally {
-        rotate.disabled = false;
-      }
-    });
-    roomCard.append(rotate);
+    historyStatus.textContent = t.historyOffline;
+    more.textContent = common.retry;
+    more.hidden = false;
   }
-  screen.append(roomCard);
-
-  // --- Партнер --------------------------------------------------------------
-
-  const partnerCard = el("section", "card");
-  partnerCard.append(el("h2", "", t.partner));
-  if (partner) {
-    partnerCard.append(
-      el("p", "", partner.display_name || partner.username),
-      el(
-        "p",
-        "muted",
-        t.partnerLevel(langName(partner.target_lang, language), levelLabel(partner.cefr_level))
-      )
-    );
-  } else {
-    partnerCard.append(el("p", "muted", t.waiting));
-  }
-  screen.append(partnerCard);
-
-  // --- Калібрування ---------------------------------------------------------
-
-  const next = el("section", "card card--flat");
-  next.append(el("h2", "", t.calibration));
-  if (user.is_calibrated) {
-    const focus = localizedText(user.starting_focus, language);
-    const topic = localizedText(user.recommended_topic, language);
-    if (focus) next.append(el("p", "muted", `${common.focus}: ${focus}`));
-    if (topic) next.append(el("p", "muted", `${common.topic}: ${topic}`));
-    next.append(
-      el(
-        "p",
-        "muted",
-        t.progressSaved
-      )
-    );
-    const again = el("button", "btn btn--quiet btn--wide", common.recalibrate);
-    again.type = "button";
-    again.addEventListener("click", onRecalibrate);
-    next.append(again);
-  } else {
-    next.append(el("p", "muted", t.calibrationPending));
-    const resume = el("button", "btn btn--primary btn--wide", t.continue);
-    resume.type = "button";
-    resume.addEventListener("click", onRecalibrate);
-    next.append(resume);
-  }
-  screen.append(next);
-
-  const logoutBtn = el("button", "btn btn--quiet btn--wide", t.logout);
-  logoutBtn.type = "button";
-  logoutBtn.addEventListener("click", async () => {
-    logoutBtn.disabled = true;
-    logoutBtn.textContent = t.loggingOut;
-    await auth.logout();
-    onLogout();
-  });
-  screen.append(logoutBtn);
 
   return screen;
 }

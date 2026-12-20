@@ -9,6 +9,7 @@ import { renderAuth } from "./screens/auth.js";
 import { renderCalibration } from "./screens/calibration.js";
 import { renderHome } from "./screens/home.js";
 import { renderLesson } from "./screens/lesson.js";
+import { renderProfile } from "./screens/profile.js";
 import { renderResult } from "./screens/result.js";
 import { renderSurvey } from "./screens/survey.js";
 import { renderVocabulary } from "./screens/vocabulary.js";
@@ -89,8 +90,10 @@ function showHome(user) {
   show(
     renderHome({
       user,
-      onLogout: showAuth,
-      onRecalibrate: () => showCalibration(user),
+      onProfile: () => {
+        history.pushState(null, "", "/profile/");
+        showProfile(user);
+      },
       onVocabulary: () => {
         history.pushState(null, "", "/vocabulary/");
         showVocabulary(user);
@@ -101,6 +104,17 @@ function showHome(user) {
       },
     })
   );
+}
+
+function showProfile(user) {
+  setLanguage(user);
+  show(renderProfile({
+    user,
+    onUpdate: (updated) => { currentUser = updated; },
+    onExit: showHome,
+    onLogout: showAuth,
+    onRecalibrate: showCalibration,
+  }));
 }
 
 function showLesson(user, lessonId) {
@@ -126,6 +140,7 @@ function route(user) {
   } else {
     const match = location.pathname.match(lessonPath);
     if (match) showLesson(user, match[1]);
+    else if (location.pathname === "/profile/") showProfile(user);
     else if (location.pathname === "/vocabulary/") showVocabulary(user);
     else showHome(user);
   }
