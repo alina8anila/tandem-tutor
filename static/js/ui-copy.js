@@ -26,6 +26,10 @@ const copy = {
       calibration: "Placement check", progressSaved: "You can check your level again anytime and keep your lesson history and vocabulary.",
       calibrationPending: "Finish the placement check to get a lesson.", continue: "Continue",
       logout: "Sign out", loggingOut: "Signing out…",
+      deleteAccount: "Delete account",
+      deleteAccountWarning: "Your account, vocabulary, and personal lesson progress will be permanently deleted.",
+      deletePassword: "Current password", deleteConfirm: "Delete permanently", deleteCancel: "Cancel",
+      deletingAccount: "Deleting…", deleteWrongPassword: "That password is incorrect.",
     },
     survey: {
       eyebrow: "Getting started · 1 of 2", title: "First, the alphabet",
@@ -103,6 +107,10 @@ const copy = {
       calibration: "Калібрування", progressSaved: "Можеш перевірити свій рівень знову. Історія уроків і словник збережуться.",
       calibrationPending: "Заверши калібрування, щоб отримати урок.", continue: "Продовжити",
       logout: "Вийти", loggingOut: "Виходимо…",
+      deleteAccount: "Видалити акаунт",
+      deleteAccountWarning: "Твій акаунт, словник і особистий прогрес в уроках буде видалено назавжди.",
+      deletePassword: "Поточний пароль", deleteConfirm: "Видалити назавжди", deleteCancel: "Скасувати",
+      deletingAccount: "Видаляємо…", deleteWrongPassword: "Неправильний пароль.",
     },
     survey: {
       eyebrow: "Знайомство · 1 із 2", title: "Спочатку — про абетку",
@@ -180,6 +188,10 @@ const copy = {
       calibration: "დონის შემოწმება", progressSaved: "დონის შემოწმება ნებისმიერ დროს შეგიძლია. გაკვეთილების ისტორია და ლექსიკა შენახული იქნება.",
       calibrationPending: "გაკვეთილის მისაღებად დაასრულე დონის შემოწმება.", continue: "გაგრძელება",
       logout: "გასვლა", loggingOut: "ანგარიშიდან გასვლა…",
+      deleteAccount: "ანგარიშის წაშლა",
+      deleteAccountWarning: "შენი ანგარიში, ლექსიკონი და გაკვეთილების პირადი პროგრესი სამუდამოდ წაიშლება.",
+      deletePassword: "მიმდინარე პაროლი", deleteConfirm: "სამუდამოდ წაშლა", deleteCancel: "გაუქმება",
+      deletingAccount: "ანგარიში იშლება…", deleteWrongPassword: "პაროლი არასწორია.",
     },
     survey: {
       eyebrow: "დაწყება · 1 / 2", title: "ჯერ ანბანის შესახებ",

@@ -15,6 +15,56 @@ function el(tag, className, text) {
   return node;
 }
 
+function accountDeletion(t, onLogout) {
+  const details = el("details", "account-delete");
+  const form = el("form", "account-delete__form");
+  const field = el("label", "field");
+  const password = el("input", "field__input");
+  password.type = "password";
+  password.name = "current-password";
+  password.autocomplete = "current-password";
+  password.required = true;
+  field.append(el("span", "field__label", t.deletePassword), password);
+  const actions = el("div", "account-delete__actions");
+  const cancel = el("button", "btn btn--quiet", t.deleteCancel);
+  cancel.type = "button";
+  const submit = el("button", "btn btn--quiet account-delete__confirm", t.deleteConfirm);
+  submit.type = "submit";
+  const message = el("p", "alert");
+  message.setAttribute("role", "alert");
+  message.hidden = true;
+  actions.append(cancel, submit);
+  form.append(el("p", "muted", t.deleteAccountWarning), field, message, actions);
+  details.append(el("summary", "", t.deleteAccount), form);
+
+  cancel.addEventListener("click", () => { details.open = false; });
+  details.addEventListener("toggle", () => {
+    if (details.open) return;
+    form.reset();
+    message.hidden = true;
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    cancel.disabled = submit.disabled = true;
+    password.readOnly = true;
+    submit.textContent = t.deletingAccount;
+    message.hidden = true;
+    try {
+      await auth.deleteAccount(password.value);
+      onLogout();
+    } catch (error) {
+      message.textContent = error.data?.code === "account_password_incorrect" ? t.deleteWrongPassword : errorMessage(error);
+      message.hidden = false;
+    } finally {
+      form.reset();
+      password.readOnly = cancel.disabled = submit.disabled = false;
+      submit.textContent = t.deleteConfirm;
+    }
+  });
+  return details;
+}
+
 export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVocabulary }) {
   const language = user.native_lang;
   const { home: t, common } = uiCopy(language);
@@ -264,7 +314,7 @@ export function renderHome({ user, onLogout, onRecalibrate, onOpenLesson, onVoca
     row.append(el("dt", "", term), cell);
     facts.append(row);
   }
-  profile.append(facts);
+  profile.append(facts, accountDeletion(t, onLogout));
   screen.append(profile);
 
   function updateProfile(profile) {

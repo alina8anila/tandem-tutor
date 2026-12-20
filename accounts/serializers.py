@@ -120,7 +120,9 @@ class RegisterSerializer(serializers.Serializer):
         with transaction.atomic():
             if invite_code:
                 # Блокуємо кімнату, щоб двоє не приєдналися одночасно.
-                room = Room.objects.select_for_update().get(invite_code=invite_code)
+                room = Room.objects.select_for_update().filter(invite_code=invite_code).first()
+                if room is None:
+                    raise serializers.ValidationError({"invite_code": "The invite code is invalid."})
                 if room.members.count() >= 2:
                     raise serializers.ValidationError(
                         {"invite_code": "This room is already full."}
@@ -163,3 +165,7 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ("display_name", "explanation_lang", "script_literacy")
+
+
+class AccountDeletionSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)

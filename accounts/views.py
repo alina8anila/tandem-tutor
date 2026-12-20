@@ -7,12 +7,15 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from accounts.models import User
 from accounts.serializers import (
+    AccountDeletionSerializer,
     LoginSerializer,
     ProfileUpdateSerializer,
     RegisterSerializer,
     UserSerializer,
 )
+from accounts.services import IncorrectPassword, delete_account
 from tutor.services import lesson_requests
 
 
@@ -59,6 +62,13 @@ class LogoutView(APIView):
 
 
 class MeView(APIView):
+    throttle_scope = "account_delete"
+
+    def get_throttles(self):
+        if self.request.method == "DELETE":
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
+
     def get(self, request):
         user = request.user
         pending = lesson_requests.pending_requests(user.room_id)
@@ -74,3 +84,14 @@ class MeView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(UserSerializer(request.user).data)
+
+    def delete(self, request):
+        serializer = AccountDeletionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            delete_account(request.user, serializer.validated_data["password"])
+        except IncorrectPassword:
+            return Response({"code": "account_password_incorrect"}, status=status.HTTP_400_BAD_REQUEST)
+        except User.DoesNotExist:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(status=status.HTTP_204_NO_CONTENT)

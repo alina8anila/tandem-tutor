@@ -351,6 +351,30 @@ h2 {
   width: 100%;
 }
 
+.account-delete {
+  margin-top: 16px;
+}
+
+.account-delete summary,
+.account-delete__confirm {
+  color: var(--danger);
+}
+
+.account-delete__form {
+  display: grid;
+  gap: 12px;
+}
+
+.account-delete__form > p {
+  margin: 8px 0 0;
+}
+
+.account-delete__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* --- Auth ---------------------------------------------------------------- */
 
 .auth__intro h1 {

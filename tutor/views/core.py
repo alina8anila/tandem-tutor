@@ -13,7 +13,7 @@ from rest_framework.response import Response
 
 STATIC_DIR = Path(settings.BASE_DIR) / "static"
 
-FRONTEND_RELEASE = "20261215-lesson-help"
+FRONTEND_RELEASE = "20261220-account-deletion"
 FRONTEND_MODULES = (
     "api.js",
     "clipboard.js",

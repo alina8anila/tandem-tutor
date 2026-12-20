@@ -77,6 +77,7 @@ function refreshAccess({ propagateNetworkError = false } = {}) {
       body: JSON.stringify({ refresh }),
     })
       .then(async (response) => {
+        if (getRefreshToken() !== refresh) return null;
         if (!response.ok) {
           if (response.status >= 500) throw new Error("refresh service unavailable");
           setRefreshToken(null);
@@ -85,6 +86,7 @@ function refreshAccess({ propagateNetworkError = false } = {}) {
           return null;
         }
         const data = await response.json();
+        if (getRefreshToken() !== refresh) return null;
         accessToken = data.access || null;
         // SimpleJWT з ротацією повертає новий refresh — зберігаємо його.
         if (data.refresh) setRefreshToken(data.refresh);
@@ -179,8 +181,25 @@ export const auth = {
     }
   },
 
-  me() {
-    return request("/me/").then(rememberUser);
+  async me() {
+    const owner = userId;
+    const user = await request("/me/");
+    if (owner === userId) rememberUser(user);
+    return user;
+  },
+
+  async deleteAccount(password) {
+    const owner = userId;
+    await request("/me/", { method: "DELETE", body: { password } });
+    if (owner !== userId) return;
+    accessToken = null;
+    setRefreshToken(null);
+    if (owner != null) {
+      saveOffline(lessonCacheKey(), null);
+      saveOffline(`tandem.vocabulary-deck.${owner}`, null);
+      saveReviewQueue(owner, []);
+    }
+    rememberUser(null);
   },
 
   async logout() {

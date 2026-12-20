@@ -1,7 +1,7 @@
 from rest_framework.test import APITestCase
 
 from accounts.models import User
-from tutor.models import Room
+from tutor.models import DrillAttempt, Lesson, LessonParticipant, Room, Vocabulary
 
 PASSWORD = "Str0ngPass!123"
 REGISTER_URL = "/api/v1/auth/register/"
@@ -25,6 +25,62 @@ def register_payload(**overrides):
 
 def register(client, **overrides):
     return client.post(REGISTER_URL, register_payload(**overrides), format="json")
+
+
+class AccountDeletionTests(APITestCase):
+    def test_deletion_requires_password_and_revokes_sessions(self):
+        registration = register(self.client)
+        access = registration.data["access"]
+        refresh = registration.data["refresh"]
+        assert self.client.delete(ME_URL, {"password": PASSWORD}, format="json").status_code == 401
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        response = self.client.delete(ME_URL, {"password": "incorrect"}, format="json")
+        assert response.status_code == 400
+        assert response.data["code"] == "account_password_incorrect"
+        assert User.objects.filter(username="alina").exists()
+        assert self.client.delete(ME_URL, {"password": PASSWORD}, format="json").status_code == 204
+        assert not User.objects.filter(username="alina").exists()
+        assert not Room.objects.exists()
+        assert self.client.get(ME_URL).status_code == 401
+        assert self.client.post(REFRESH_URL, {"refresh": refresh}, format="json").status_code == 401
+
+    def test_partner_keeps_history_and_can_invite_a_new_partner(self):
+        registration = register(self.client)
+        user = User.objects.get(username="alina")
+        room = user.room
+        old_code = room.invite_code
+        register(self.client, username="giorgi", invite_code=old_code)
+        partner = User.objects.get(username="giorgi")
+        active = Lesson.objects.create(room=room, status=Lesson.Status.READY)
+        completed = Lesson.objects.create(
+            room=room, status=Lesson.Status.COMPLETED,
+            shared_json={"level_after": {str(user.pk): "A1.0", str(partner.pk): "A2.0"}},
+        )
+        part = LessonParticipant.objects.create(lesson=completed, user=user)
+        kept = LessonParticipant.objects.create(lesson=completed, user=partner)
+        DrillAttempt.objects.create(participant=part, drill_id="d1", is_correct=True)
+        DrillAttempt.objects.create(participant=kept, drill_id="d1", is_correct=True)
+        Vocabulary.objects.create(user=user, word_target="გამარჯობა")
+        Vocabulary.objects.create(user=partner, word_target="Привіт")
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {registration.data['access']}")
+        assert self.client.delete(ME_URL, {"password": PASSWORD}, format="json").status_code == 204
+        active.refresh_from_db()
+        completed.refresh_from_db()
+        room.refresh_from_db()
+        assert active.status == Lesson.Status.ABANDONED
+        assert completed.status == Lesson.Status.COMPLETED
+        assert completed.shared_json["level_after"] == {str(partner.pk): "A2.0"}
+        assert list(completed.participants.values_list("user_id", flat=True)) == [partner.pk]
+        assert DrillAttempt.objects.get().participant_id == kept.pk
+        assert Vocabulary.objects.get().user_id == partner.pk
+        assert room.invite_code != old_code
+
+        self.client.credentials()
+        assert register(self.client, username="new", invite_code=old_code).status_code == 400
+        assert register(self.client, username="new", invite_code=room.invite_code).status_code == 201
+        assert User.objects.get(username="new").target_lang == "ka"
 
 
 class RegistrationTests(APITestCase):

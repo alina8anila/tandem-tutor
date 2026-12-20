@@ -5,7 +5,7 @@
  *  - API: network-only (свіжість важливіша за офлайн-читання).
  */
 
-const VERSION = "tandem-v0.16.0";
+const VERSION = "tandem-v0.17.0";
 const SHELL = [
   "/",
   "/offline.html",
